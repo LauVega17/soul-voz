@@ -85,11 +85,31 @@
         '[data-uia="continue-watching"] a',
       ], 20);
     } else if (accion === 'perfil_netflix' && host.includes('netflix.com')) {
-      const perfiles = document.querySelectorAll(
-        '.choose-profile .profile a.profile-link, .profile-gate-container .profile a, [data-uia="profile-button"]'
-      );
-      const el = perfiles[(data.indice || 1) - 1];
-      if (el) el.click();
+      const idx = Math.max(0, (data.indice || 1) - 1);
+      const intentarPerfil = (intentos = 8) => {
+        const grupos = [
+          'li.profile a.profile-link',
+          '.profiles-gate-container li.profile a',
+          '.choose-profile .profile a',
+          '[data-uia*="profile-gate"] a',
+          '[data-uia*="profile-button"]',
+          'li.profile .profile-icon',
+        ];
+        for (const sel of grupos) {
+          const visibles = Array.from(document.querySelectorAll(sel)).filter(el => {
+            const r = el.getBoundingClientRect();
+            const txt = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase();
+            return r.width > 0 && r.height > 0 && !txt.includes('agregar') && !txt.includes('añadir') && !txt.includes('administrar');
+          });
+          if (visibles[idx]) {
+            console.log('[SoulPuente] Click perfil', idx + 1, visibles[idx]);
+            visibles[idx].click();
+            return;
+          }
+        }
+        if (intentos > 0) setTimeout(() => intentarPerfil(intentos - 1), 350);
+      };
+      intentarPerfil();
     } else if (accion === 'vol_video' && v) {
       v.muted = false;
       v.volume = Math.max(0, Math.min(1, v.volume + (data.delta || 0)));
@@ -143,7 +163,10 @@
       onload: res => {
         try {
           const data = JSON.parse(res.responseText);
-          if (data.accion) ejecutar(data);
+          if (data.accion) {
+            console.log('[SoulPuente] Acción recibida:', data);
+            ejecutar(data);
+          }
         } catch (_) {}
       },
     });
