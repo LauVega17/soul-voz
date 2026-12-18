@@ -51,26 +51,23 @@
 
   const despertarPlayerNetflix = cb => {
     const targets = [
+      document.querySelector('[data-uia="watch-video"]'),
       document.querySelector('[data-uia="player"]'),
-      document.querySelector('.watch-video'),
+      document.querySelector('[data-uia="video-canvas"]'),
       document.querySelector('video'),
       document.body,
     ].filter(Boolean);
     const enviarMov = (x, y) => {
       for (const t of targets) {
-        for (const tipo of ['pointermove', 'mousemove']) {
-          t.dispatchEvent(new MouseEvent(tipo, {
-            bubbles: true,
-            cancelable: true,
-            clientX: x,
-            clientY: y,
-          }));
+        if (typeof PointerEvent !== 'undefined') {
+          t.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
         }
+        t.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
       }
     };
     enviarMov(280, 280);
-    setTimeout(() => enviarMov(340, 320), 60);
-    setTimeout(cb, 260);
+    setTimeout(() => enviarMov(360, 320), 60);
+    setTimeout(cb, 280);
   };
 
   const buscarItemsEpisodioNetflix = () => {
@@ -79,13 +76,13 @@
       return r.width > 0 && r.height > 0;
     });
     let items = visibles(document.querySelectorAll(
-      '[data-uia^="episode-item"], [data-uia="episode-list"] li, .episode-list li, [data-uia*="episode-selector"] li'
+      '[data-uia="episode-pane-item"], [data-uia^="episode-item"], [data-uia="episode-list"] li, .episode-list li'
     ));
     if (!items.length) {
-      const panel = document.querySelector('[data-uia*="episode"], [role="dialog"], .watch-video--selector');
+      const panel = document.querySelector('[data-uia="selector-episode"], [data-uia="episode-pane"], [role="dialog"]');
       if (panel) {
-        items = visibles(panel.querySelectorAll('li, [role="button"], button, a')).filter(el =>
-          /^\s*\d{1,3}[\.\s:-]/.test((el.innerText || '').trim())
+        items = visibles(panel.querySelectorAll('[role="option"], li, [role="button"], button, a')).filter(el =>
+          /^\s*\d{1,3}(?:[\.\s:\n-]|$)/.test((el.innerText || '').trim())
         );
       }
     }
@@ -93,12 +90,15 @@
   };
 
   const abrirEpisodioNetflix = (numero, delta = 0) => {
-    despertarPlayerNetflix(() => {
-      clickConEspera([
-        '[data-uia="control-episodes"]',
-        'button[aria-label*="Episodios"]',
-        'button[aria-label*="Episodes"]',
-      ], 8, () => {
+    const intentarAbrir = (reintentos = 3) => {
+      despertarPlayerNetflix(() => {
+        const btnEp = document.querySelector('[data-uia="control-episodes"], button[aria-label*="Episodios"], button[aria-label*="Episodes"]');
+        if (!btnEp) {
+          if (reintentos > 0) setTimeout(() => intentarAbrir(reintentos - 1), 350);
+          else console.warn('[SoulPuente] No apareció el botón de episodios');
+          return;
+        }
+        btnEp.click();
         const esperarLista = (intentos = 12) => {
           const items = buscarItemsEpisodioNetflix();
           if (!items.length) {
@@ -108,13 +108,13 @@
           }
           let target = null;
           if (numero != null) {
-            const reNum = new RegExp(`^\\s*${numero}(?:[\\.\\s:-]|$)`);
+            const reNum = new RegExp(`^\\s*${numero}(?:[\\.\\s:\\n-]|$)`);
             target = items.find(el => reNum.test((el.innerText || '').trim())) || items[numero - 1];
           } else if (delta !== 0) {
             const curIdx = items.findIndex(el =>
+              el.querySelector('[data-uia="episode-pane-item-now-playing"], [data-uia="episode-pane-item-preview-open"]') ||
               el.matches('.current, [aria-current="true"]') ||
-              el.querySelector('.current, [aria-current="true"], [data-uia*="playing"]') ||
-              /current|selected|active/i.test(el.className || '')
+              el.querySelector('.current, [aria-current="true"], [data-uia*="playing"]')
             );
             if (curIdx >= 0) target = items[curIdx + delta];
           }
@@ -123,20 +123,23 @@
             return;
           }
           target.scrollIntoView({ block: 'center' });
-          const btn = target.querySelector('a[href*="/watch/"], [data-uia*="play"], button[aria-label*="Reproducir"], button[aria-label*="Play"]')
-            || target.querySelector('a, button, [role="button"]')
-            || target;
           console.log('[SoulPuente] Click episodio:', target.innerText.trim().slice(0, 40));
-          btn.click();
-          // En Netflix, si el episodio estaba colapsado, el 1er clic lo expande y muestra el botón Play
+          target.click();
+          // Al hacer clic en un episodio colapsado de Netflix se abre su preview; tocamos la miniatura/botón Play
           setTimeout(() => {
-            const playInterno = target.querySelector('a[href*="/watch/"], [data-uia*="play"], button[aria-label*="Reproducir"], button[aria-label*="Play"]');
-            if (playInterno && playInterno !== btn) playInterno.click();
-          }, 280);
+            const playInterno = target.querySelector(
+              'a[href*="/watch/"], [data-uia*="play"], [data-uia="episode-pane-item-preview-open"] img, [data-uia="episode-pane-item-preview-open"] [role="button"], button[aria-label*="Reproducir"], button[aria-label*="Play"]'
+            ) || target.querySelector('[data-uia="episode-pane-item-preview-open"]');
+            if (playInterno && playInterno !== target) {
+              console.log('[SoulPuente] Click reproducir episodio');
+              playInterno.click();
+            }
+          }, 320);
         };
         setTimeout(() => esperarLista(), 250);
       });
-    });
+    };
+    intentarAbrir();
   };
 
   const activarTarjetaNetflix = el => {
