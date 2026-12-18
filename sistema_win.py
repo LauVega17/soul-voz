@@ -120,10 +120,66 @@ def enfocar_navegador_visible():
     return objetivo
 
 
-def seleccionar_pestana_navegador(indice: int) -> bool:
-    if not enfocar_navegador_visible():
+def _normalizar_simple(texto: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFD", texto.lower())
+    return "".join(c for c in s if unicodedata.category(c) != "Mn").strip()
+
+
+def _seleccionar_pestana_por_nombre_uia(hwnd: int, nombre: str) -> bool:
+    if sys.platform != "win32" or not nombre:
         return False
-    enviar_combo(0x11, 0x30 + max(1, min(9, indice)))
+    objetivo = _normalizar_simple(nombre)
+    if not objetivo:
+        return False
+    # Codificamos en base64 UTF-8 para evitar problemas de comillas/acentos en PowerShell
+    import base64
+    b64 = base64.b64encode(objetivo.encode("utf-8")).decode("ascii")
+    ps_script = (
+        "Add-Type -AssemblyName UIAutomationClient; "
+        "Add-Type -AssemblyName UIAutomationTypes; "
+        f"$root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]{int(hwnd)}); "
+        "$cond = New-Object System.Windows.Automation.PropertyCondition("
+        "[System.Windows.Automation.AutomationElement]::ControlTypeProperty, "
+        "[System.Windows.Automation.ControlType]::TabItem); "
+        "$tabs = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond); "
+        f"$q = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')); "
+        "foreach ($t in $tabs) { "
+        "$n = $t.Current.Name; if (-not $n) { continue }; "
+        "$norm = [Regex]::Replace($n.ToLowerInvariant().Normalize([Text.NormalizationForm]::FormD), '\\p{Mn}', ''); "
+        "if ($norm.Contains($q)) { "
+        "$p = $null; "
+        "if ($t.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$p)) { $p.Select(); exit 0 } "
+        "elseif ($t.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); exit 0 } "
+        "} }; exit 1"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            capture_output=True,
+            timeout=3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def seleccionar_pestana_navegador(indice: int | None = None, nombre: str | None = None) -> bool:
+    hwnd = enfocar_navegador_visible()
+    if not hwnd:
+        return False
+    if nombre:
+        return _seleccionar_pestana_por_nombre_uia(hwnd, nombre)
+    idx = 1 if indice is None else indice
+    if idx == -1:
+        enviar_combo(0x11, 0x39)  # Ctrl + 9 (última pestaña)
+    elif idx == -2:
+        enviar_combo(0x11, 0x39)  # Ctrl + 9 (última)
+        time.sleep(0.05)
+        enviar_combo(0x11, 0x21)  # Ctrl + RePág (1 a la izquierda = penúltima)
+    else:
+        enviar_combo(0x11, 0x30 + max(1, min(9, idx)))
     return True
 
 

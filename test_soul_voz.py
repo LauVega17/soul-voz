@@ -114,7 +114,19 @@ class TestSoulVoz(unittest.TestCase):
         app = crear_app_prueba()
         with patch.object(soul_voz, "seleccionar_pestana_navegador", return_value=True) as mock_tab:
             self.assertTrue(app._procesar("soul selecciona la segunda pestana", True))
-            mock_tab.assert_called_once_with(2)
+            mock_tab.assert_called_with(2)
+
+            self.assertTrue(app._procesar("soul ultima pestana", True))
+            mock_tab.assert_called_with(-1)
+
+            self.assertTrue(app._procesar("soul penultima pestana", True))
+            mock_tab.assert_called_with(-2)
+
+            self.assertTrue(app._procesar("soul selecciona la pestana youtube", True))
+            mock_tab.assert_called_with(nombre="youtube")
+
+        self.assertTrue(app._procesar("soul toca suscribirse", True))
+        self.assertIn(("puente", {"accion": "clic_texto", "texto": "suscribirse"}), app.eventos)
 
         with patch.object(soul_voz, "cerrar_pestana_navegador", return_value=True) as mock_close:
             self.assertTrue(app._procesar("soul cierra la pestana", True))

@@ -88,8 +88,12 @@ VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolume
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
 PORCENTAJE_RE = re.compile(r"\b(?:un|al|en)?\s*([a-z0-9\s]+?)\s+por\s*ciento\b")
 PESTANA_RE = re.compile(
-    r"\b(?:selecciona(?:r)?|anda|ir|ve|pone|pon|cambia(?:r)?|mostra(?:r)?)?\s*(?:a\s+)?(?:la\s+)?"
-    r"(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana\b"
+    r"\b(?:selecciona(?:r)?|elegi(?:r)?|anda|ir|ve|pone|pon|cambia(?:r)?|mostra(?:r)?)?\s*(?:a\s+)?(?:la\s+)?"
+    r"(?:(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|penultima|ultima|\d)\s+pestana"
+    r"|pestana\s+(?:de\s+|la\s+)?(.+?))\b"
+)
+CLIC_TEXTO_RE = re.compile(
+    r"\b(?:toca(?:r)?|apreta(?:r)?|presiona(?:r)?|cl?ic(?:k)?(?:\s+en)?)\s+(?:en\s+|el\s+|la\s+|los\s+|las\s+|donde\s+dice\s+)?(.+)"
 )
 CERRAR_PESTANA_RE = re.compile(
     r"\b(?:cierra|cerrar)\s+(?:(?:la\s+)?(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana|(?:esta\s+|la\s+)?pestana)\b"
@@ -141,7 +145,7 @@ ORDINALES_PESTANA = {
     "tercera": 3, "tercero": 3, "tercer": 3,
     "cuarta": 4, "cuarto": 4, "quinta": 5, "quinto": 5, "sexta": 6, "sexto": 6,
     "septima": 7, "septimo": 7, "octava": 8, "octavo": 8, "novena": 9, "noveno": 9,
-    "decimo": 10, "ultima": 9,
+    "decimo": 10, "penultima": -2, "penultimo": -2, "ultima": -1, "ultimo": -1,
 }
 
 NUM_UNIDADES = {
@@ -166,7 +170,9 @@ GRAMATICA_BASE = [
     "busca", "buscar", "busco", "en", "selecciona", "seleccionar", "elige", "elegir", "cambia", "ir", "ve", "a",
     "cierra", "cerrar", "esta", "entra", "entrar",
     "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
-    "cuarta", "cuarto", "quinta", "quinto", "sexta", "sexto", "septima", "septimo", "octava", "octavo", "novena", "noveno", "decima", "decimo", "ultima", "ultimo",
+    "cuarta", "cuarto", "quinta", "quinto", "sexta", "sexto", "septima", "septimo", "octava", "octavo", "novena", "noveno", "decima", "decimo",
+    "penultima", "penultimo", "ultima", "ultimo",
+    "toca", "tocar", "apreta", "apretar", "presiona", "presionar", "clic", "click",
     "pestana", "perfil", "video", "videos", "pelicula", "serie", "enlace", "link", "resultado", "numero",
     "like", "dale", "me", "gusta", "comentarios", "comentario", "ver",
     "ultimo", "que", "vi", "seguir", "viendo",
@@ -1038,16 +1044,35 @@ class SoulVozApp:
             return True
 
         tm = PESTANA_RE.search(orden)
-        if tm:
-            val = tm.group(1)
-            idx = int(val) if val.isdigit() else ORDINALES_PESTANA.get(val, 1)
-            self.armado_hasta = 0.0
-            if seleccionar_pestana_navegador(idx):
-                self._set_estado(f"🗂 Mostrando pestaña {idx}", "", "#4ADE80")
-            else:
-                self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
-            self._ui(lambda: self.root.after(1500, self._estado_reposo))
-            return True
+        if tm and "[unk]" not in orden:
+            val_ord, val_nom = tm.group(1), (tm.group(2) or "").strip()
+            if val_ord:
+                idx = int(val_ord) if val_ord.isdigit() else ORDINALES_PESTANA.get(val_ord, 1)
+                self.armado_hasta = 0.0
+                if seleccionar_pestana_navegador(idx):
+                    etiq = "última" if idx == -1 else ("penúltima" if idx == -2 else str(idx))
+                    self._set_estado(f"🗂 Mostrando pestaña {etiq}", "", "#4ADE80")
+                else:
+                    self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
+                self._ui(lambda: self.root.after(1500, self._estado_reposo))
+                return True
+            if val_nom in ORDINALES_PESTANA or val_nom.isdigit():
+                idx = int(val_nom) if val_nom.isdigit() else ORDINALES_PESTANA[val_nom]
+                self.armado_hasta = 0.0
+                if seleccionar_pestana_navegador(idx):
+                    self._set_estado(f"🗂 Mostrando pestaña", val_nom, "#4ADE80")
+                else:
+                    self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
+                self._ui(lambda: self.root.after(1500, self._estado_reposo))
+                return True
+            if val_nom:
+                self.armado_hasta = 0.0
+                if seleccionar_pestana_navegador(nombre=val_nom):
+                    self._set_estado(f"🗂 Pestaña: {val_nom}", "", "#4ADE80")
+                else:
+                    self._set_estado(f"❓ No encontré pestaña '{val_nom}'", "", "#F87171")
+                self._ui(lambda: self.root.after(1500, self._estado_reposo))
+                return True
 
         if ULTIMO_NETFLIX_RE.search(orden):
             self.armado_hasta = 0.0
@@ -1083,13 +1108,36 @@ class SoulVozApp:
             return True
 
         if es_final and recodificar_libre is not None and (
-            "[unk]" in orden or (len(orden.split()) >= 3 and ("busc" in orden or "escrib" in orden or "dict" in orden))
+            "[unk]" in orden
+            or (len(orden.split()) >= 2 and any(k in orden for k in ("toca", "apreta", "presiona", "clic", "click")))
+            or (len(orden.split()) >= 3 and ("busc" in orden or "escrib" in orden or "dict" in orden))
         ):
             texto_libre = recodificar_libre()
             m_lib = WAKE_RE.search(texto_libre)
             orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
             if orden_lib:
                 orden = orden_lib
+
+        tm_lib = PESTANA_RE.search(orden)
+        if tm_lib and tm_lib.group(2):
+            val_nom = tm_lib.group(2).replace("[unk]", "").strip()
+            if val_nom:
+                self.armado_hasta = 0.0
+                if seleccionar_pestana_navegador(nombre=val_nom):
+                    self._set_estado(f"🗂 Pestaña: {val_nom}", "", "#4ADE80")
+                else:
+                    self._set_estado(f"❓ No encontré pestaña '{val_nom}'", "", "#F87171")
+                self._ui(lambda: self.root.after(1500, self._estado_reposo))
+                return True
+
+        cm_txt = CLIC_TEXTO_RE.search(orden)
+        if cm_txt and es_final:
+            objetivo = cm_txt.group(1).replace("[unk]", "").strip()
+            if objetivo:
+                self.armado_hasta = 0.0
+                self._set_estado(f"👆 Tocando: {objetivo}", "", "#4ADE80")
+                self._ui(lambda o=objetivo: self._enviar_puente_con_fallback({"accion": "clic_texto", "texto": o}))
+                return True
 
         # Dictado de texto libre
         dm = ESCRIBI_RE.search(orden)

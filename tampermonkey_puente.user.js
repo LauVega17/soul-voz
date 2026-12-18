@@ -252,6 +252,43 @@
         if (com) com.scrollIntoView({ behavior: 'smooth', block: 'start' });
         else window.scrollBy({ top: 650, behavior: 'smooth' });
       }
+    } else if (accion === 'clic_texto') {
+      const normTxt = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+      const buscado = normTxt(data.texto);
+      if (!buscado) return;
+      const candidatos = [...document.querySelectorAll(
+        'button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], input[type="button"], input[type="submit"], summary'
+      )].filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      let mejor = null;
+      let mejorPuntaje = 0;
+      for (const el of candidatos) {
+        const textos = [
+          normTxt(el.innerText),
+          normTxt(el.getAttribute('aria-label')),
+          normTxt(el.getAttribute('title')),
+          normTxt(el.value),
+        ].filter(Boolean);
+        for (const t of textos) {
+          let pts = 0;
+          if (t === buscado) pts = 3;
+          else if (t.startsWith(buscado)) pts = 2;
+          else if (t.includes(buscado)) pts = 1;
+          if (pts > mejorPuntaje) {
+            mejorPuntaje = pts;
+            mejor = el;
+          }
+        }
+      }
+      if (mejor) {
+        console.log('[SoulPuente] Clic por texto:', buscado, mejor);
+        mejor.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        mejor.click();
+      } else {
+        console.warn('[SoulPuente] No encontré elemento visible con texto:', buscado);
+      }
     } else if (accion === 'netflix_ultimo' && host.includes('netflix.com')) {
       if (!location.pathname.startsWith('/browse')) {
         location.href = 'https://www.netflix.com/browse#soul-ultimo';
