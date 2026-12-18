@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Soul Voz - Puente Navegador
 // @namespace    https://tampermonkey.net/
-// @version      1.1
-// @description  Permite que Soul Voz seleccione el primer resultado o continúe lo último visto en Netflix
+// @version      1.2
+// @description  Permite que Soul Voz interactúe con la pestaña activa (primer resultado, Netflix, volumen de video)
 // @author       Lau
 // @match        https://www.youtube.com/*
 // @match        https://www.google.com/*
 // @match        https://www.google.com.ar/*
 // @match        https://www.netflix.com/*
+// @match        https://www.directvgo.com/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
 // @run-at       document-idle
@@ -30,7 +31,8 @@
     }
   };
 
-  const ejecutar = accion => {
+  const ejecutar = data => {
+    const accion = data.accion;
     if (accion === 'primer_video') {
       if (location.hostname.includes('youtube.com')) {
         clickConEspera(['ytd-video-renderer a#video-title', 'ytd-video-renderer a#thumbnail'], 5);
@@ -45,12 +47,18 @@
         '[data-list-context="continueWatching"] a.slider-refocus',
         '[data-uia="continue-watching"] a',
       ], 20);
+    } else if (accion === 'vol_video') {
+      const v = document.querySelector('video');
+      if (v) {
+        v.muted = false;
+        v.volume = Math.max(0, Math.min(1, v.volume + (data.delta || 0)));
+      }
     }
   };
 
   if (location.hostname.includes('netflix.com') && location.hash === '#soul-ultimo') {
     history.replaceState(null, '', location.pathname + location.search);
-    ejecutar('netflix_ultimo');
+    ejecutar({ accion: 'netflix_ultimo' });
   }
 
   setInterval(() => {
@@ -62,7 +70,7 @@
       onload: res => {
         try {
           const data = JSON.parse(res.responseText);
-          if (data.accion) ejecutar(data.accion);
+          if (data.accion) ejecutar(data);
         } catch (_) {}
       },
     });

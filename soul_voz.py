@@ -44,20 +44,50 @@ BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google|netfl
 ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
 VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolumen\b|\bvolumen\s+(?:arriba|mas|alto)\b")
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
+PORCENTAJE_RE = re.compile(r"\b(?:un\s+)?([a-z0-9\s]+?)\s+por\s*ciento\b")
+PESTANA_RE = re.compile(
+    r"\b(?:selecciona(?:r)?|anda|ir|ve|pone|pon|cambia(?:r)?|mostra(?:r)?)?\s*(?:a\s+)?(?:la\s+)?"
+    r"(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana\b"
+)
 PRIMER_VIDEO_RE = re.compile(
     r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+|la\s+)?primer[ao]?\s+(?:video|pelicula|serie|resultado)\b"
 )
 PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
+
+ORDINALES_PESTANA = {
+    "primera": 1, "segunda": 2, "tercera": 3, "cuarta": 4,
+    "quinta": 5, "sexta": 6, "septima": 7, "octava": 8,
+    "novena": 9, "ultima": 9,
+}
+
+NUM_UNIDADES = {
+    "cero": 0, "uno": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4,
+    "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9,
+    "diez": 10, "once": 11, "doce": 12, "trece": 13, "catorce": 14,
+    "quince": 15, "dieciseis": 16, "diecisiete": 17, "dieciocho": 18, "diecinueve": 19,
+    "veinte": 20, "veintiuno": 21, "veintidos": 22, "veintitres": 23,
+    "veinticuatro": 24, "veinticinco": 25, "veintiseis": 26,
+    "veintisiete": 27, "veintiocho": 28, "veintinueve": 29,
+}
+NUM_DECENAS = {
+    "treinta": 30, "cuarenta": 40, "cincuenta": 50,
+    "sesenta": 60, "setenta": 70, "ochenta": 80, "noventa": 90, "cien": 100,
+}
 
 # Gramática cerrada para comandos: hace que Vosk sea mucho más rápido y liviano en PCs viejas
 GRAMATICA = [
     "sol", "soul", "todo", "lo", "de", "gran", "hermano",
     "pon", "pone", "abrir", "abre", "netflix", "neflix", "net", "flix",
     "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
-    "busca", "buscar", "en", "selecciona", "elige", "primer", "primera",
-    "video", "pelicula", "serie", "enlace", "link", "resultado",
+    "busca", "buscar", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
+    "primer", "primera", "segunda", "tercera", "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
+    "pestana", "video", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
-    "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "mas", "menos",
+    "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
+    "mas", "menos", "un", "por", "ciento", "porciento", "y",
+    "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+    "diez", "once", "doce", "quince", "veinte", "veinticinco",
+    "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa", "cien",
     "[unk]",
 ]
 
@@ -133,15 +163,81 @@ def abrir_en_chrome(url: str) -> None:
         webbrowser.open_new_tab(url)
 
 
-def cambiar_volumen(subir: bool, pasos: int = 5) -> None:
-    """Sube o baja el volumen maestro de Windows (~10% por comando) usando teclas multimedia."""
+def texto_a_numero(texto: str) -> int | None:
+    m = re.search(r"\b(\d{1,3})\b", texto)
+    if m:
+        return max(1, min(100, int(m.group(1))))
+    total = 0
+    encontrado = False
+    for pal in texto.split():
+        if pal in NUM_DECENAS:
+            total += NUM_DECENAS[pal]
+            encontrado = True
+        elif pal in NUM_UNIDADES:
+            total += NUM_UNIDADES[pal]
+            encontrado = True
+    return max(1, min(100, total)) if encontrado else None
+
+
+def cambiar_volumen_pc(subir: bool, porcentaje: int = 10) -> None:
+    """Sube o baja el volumen maestro de Windows (cada pulsación equivale a 2%)."""
     if sys.platform != "win32":
         return
+    pasos = max(1, round(porcentaje / 2))
     vk = 0xAF if subir else 0xAE  # VK_VOLUME_UP / VK_VOLUME_DOWN
     keyeventf_keyup = 0x0002
     for _ in range(pasos):
         ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
         ctypes.windll.user32.keybd_event(vk, 0, keyeventf_keyup, 0)
+
+
+def seleccionar_pestana_navegador(indice: int) -> bool:
+    """Enfoca el navegador visible en pantalla y envía Ctrl+<indice> para mostrar esa pestaña."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    marcas = ("chrome", "edge", "firefox", "mozilla", "brave", "opera")
+    objetivo = None
+
+    def es_navegador(hwnd) -> bool:
+        if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return False
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return False
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        titulo = buf.value.lower()
+        return any(m in titulo for m in marcas)
+
+    fg = user32.GetForegroundWindow()
+    if es_navegador(fg):
+        objetivo = fg
+    else:
+        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def callback(hwnd, _lparam):
+            nonlocal objetivo
+            if es_navegador(hwnd):
+                objetivo = hwnd
+                return False  # El primer visible en Z-order es el que se ve en pantalla
+            return True
+
+        user32.EnumWindows(enum_proc(callback), 0)
+
+    if not objetivo:
+        return False
+
+    user32.SetForegroundWindow(objetivo)
+    time.sleep(0.05)
+    vk_ctrl = 0x11
+    vk_num = 0x30 + max(1, min(9, indice))
+    keyup = 0x0002
+    user32.keybd_event(vk_ctrl, 0, 0, 0)
+    user32.keybd_event(vk_num, 0, 0, 0)
+    user32.keybd_event(vk_num, 0, keyup, 0)
+    user32.keybd_event(vk_ctrl, 0, keyup, 0)
+    return True
 
 
 def titulos_ventanas_abiertas() -> list[str]:
@@ -194,7 +290,7 @@ class SoulVozApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Soul Voz")
-        self.root.geometry("450x475")
+        self.root.geometry("460x495")
         self.root.resizable(False, False)
         self.root.configure(bg="#0F172A")
 
@@ -209,9 +305,9 @@ class SoulVozApp:
         self.pausado = False
         self.cerrando = False
         self.armado_hasta = 0.0
-        self.busqueda_pendiente: tuple[str, float] | None = None  # (plataforma, vence_en)
+        self.busqueda_pendiente: tuple[str, float] | None = None
         self.ultima_busqueda_yt: str | None = None
-        self.accion_pendiente: str | None = None
+        self.accion_pendiente: dict | None = None
         self.accion_lock = threading.Lock()
         self.audio_q: queue.Queue[bytes] = queue.Queue()
         self._ultimo_estado_ui: tuple[str, str, str] | None = None
@@ -283,12 +379,12 @@ class SoulVozApp:
         ).pack(fill="x", padx=14, pady=(10, 6))
 
         ejemplos = (
-            '• "Soul, todo lo de gran hermano"  (DGO + YouTube)\n'
-            '• "Soul, gran hermano"  /  "Soul, netflix"  /  "Soul, youtube"\n'
-            '• "Soul, busca en youtube / google / netflix <texto>"\n'
+            '• "Soul, todo lo de gran hermano"  /  "gran hermano"\n'
+            '• "Soul, netflix"  /  "youtube"  /  "inicio"\n'
+            '• "Soul, busca en youtube / google / netflix"\n'
             '• "Soul, pon lo último que vi en netflix"\n'
-            '• "Soul, selecciona el primer video / serie / enlace"\n'
-            '• "Soul, subeme el volumen"  /  "bajame el volumen"\n'
+            '• "Soul, selecciona el primer video / enlace / primera pestaña"\n'
+            '• "Soul, subeme / bajame el volumen (un 20%)" (video o PC)\n'
             '• "Soul, dormir"  /  "Soul, despertar"'
         )
         tk.Label(
@@ -317,16 +413,16 @@ class SoulVozApp:
         self.btn_pausa.pack(fill="x", padx=22, pady=(4, 16), ipady=6)
 
     def _iniciar_puente_http(self) -> None:
-        """Servidor local mínimo para que Tampermonkey pueda clickear el 1er video/enlace."""
+        """Servidor local mínimo para que Tampermonkey interactúe con la pestaña activa."""
         app = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.path == "/accion":
                     with app.accion_lock:
-                        accion = app.accion_pendiente
+                        payload = app.accion_pendiente or {"accion": None}
                         app.accion_pendiente = None
-                    body = json.dumps({"accion": accion}).encode("utf-8")
+                    body = json.dumps(payload).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Access-Control-Allow-Origin", "*")
@@ -432,21 +528,44 @@ class SoulVozApp:
         en_netflix = any("netflix" in t for t in titulos_ventanas_abiertas())
         if en_netflix:
             with self.accion_lock:
-                self.accion_pendiente = "netflix_ultimo"
+                self.accion_pendiente = {"accion": "netflix_ultimo"}
         else:
             abrir_en_chrome("https://www.netflix.com/browse#soul-ultimo")
         self.root.after(2500, self._estado_reposo)
 
-    def _seleccionar_primero(self, tipo: str) -> None:
+    def _ajustar_volumen_video(self, subir: bool, porcentaje: int, fallback_pc: bool) -> None:
+        delta = (porcentaje / 100.0) * (1 if subir else -1)
+        payload = {"accion": "vol_video", "delta": delta}
         with self.accion_lock:
-            self.accion_pendiente = tipo
+            self.accion_pendiente = payload
+        ico = "🔊" if subir else "🔉"
+        accion_txt = "Subiendo" if subir else "Bajando"
+        self._set_estado(f"{ico} {accion_txt} volumen del video ({porcentaje}%)", "", "#4ADE80")
+
+        def verificar_fallback():
+            time.sleep(0.8)
+            with self.accion_lock:
+                sin_consumir = self.accion_pendiente == payload
+                if sin_consumir:
+                    self.accion_pendiente = None
+            if sin_consumir and fallback_pc:
+                cambiar_volumen_pc(subir, porcentaje)
+                self._set_estado(f"{ico} {accion_txt} volumen de la PC ({porcentaje}%)", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1200, self._estado_reposo))
+
+        threading.Thread(target=verificar_fallback, daemon=True).start()
+
+    def _seleccionar_primero(self, tipo: str) -> None:
+        payload = {"accion": tipo}
+        with self.accion_lock:
+            self.accion_pendiente = payload
         etiqueta = "primer video" if tipo == "primer_video" else "primer enlace"
         self._set_estado(f"👆 Seleccionando {etiqueta}...", "Ejecutando en el navegador", "#38BDF8")
 
         def verificar_fallback():
             time.sleep(1.2)
             with self.accion_lock:
-                sin_consumir = self.accion_pendiente == tipo
+                sin_consumir = self.accion_pendiente == payload
                 if sin_consumir:
                     self.accion_pendiente = None
             if sin_consumir and tipo == "primer_video" and self.ultima_busqueda_yt:
@@ -502,18 +621,44 @@ class SoulVozApp:
             self._estado_reposo()
             return True
 
-        # Control de volumen de Windows
-        if VOL_SUBIR_RE.search(orden):
+        # Control de volumen (con porcentaje opcional, PC o video)
+        es_subir = bool(VOL_SUBIR_RE.search(orden))
+        es_bajar = bool(VOL_BAJAR_RE.search(orden))
+        if es_subir or es_bajar:
+            pm = PORCENTAJE_RE.search(orden)
+            # Si menciona porcentaje pero aún no cerró la frase, esperamos es_final para leer el número completo
+            if ("por ciento" in orden or "porciento" in orden) and not es_final:
+                return False
+            porcentaje = texto_a_numero(pm.group(1)) if pm else None
+            if ("por ciento" in orden or "porciento" in orden) and porcentaje is None and not es_final:
+                return False
+            porcentaje = porcentaje or 10
+            subir = es_subir
+
             self.armado_hasta = 0.0
-            cambiar_volumen(subir=True)
-            self._set_estado("🔊 Subiendo volumen", "", "#4ADE80")
-            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            if re.search(r"\b(?:pc|computadora)\b", orden):
+                cambiar_volumen_pc(subir, porcentaje)
+                ico = "🔊" if subir else "🔉"
+                txt = "Subiendo" if subir else "Bajando"
+                self._set_estado(f"{ico} {txt} volumen de la PC ({porcentaje}%)", "", "#4ADE80")
+                self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            elif "video" in orden:
+                self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=False))
+            else:
+                # Sin especificar: intenta video y si no hay puente activo ajusta el de la PC
+                self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=True))
             return True
 
-        if VOL_BAJAR_RE.search(orden):
+        # Cambiar de pestaña en el navegador visible en pantalla
+        tm = PESTANA_RE.search(orden)
+        if tm:
+            val = tm.group(1)
+            idx = int(val) if val.isdigit() else ORDINALES_PESTANA.get(val, 1)
             self.armado_hasta = 0.0
-            cambiar_volumen(subir=False)
-            self._set_estado("🔉 Bajando volumen", "", "#4ADE80")
+            if seleccionar_pestana_navegador(idx):
+                self._set_estado(f"🗂 Mostrando pestaña {idx}", "", "#4ADE80")
+            else:
+                self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
 
@@ -534,7 +679,6 @@ class SoulVozApp:
                 consulta = bm2.group(1).strip()
                 plataforma = normalizar_plataforma(bm2.group(2))
 
-            # Si no dijo la consulta (o tuvo palabras fuera de gramática [unk]), pasamos 8s al reconocedor libre
             if not consulta or "[unk]" in consulta:
                 if not es_final:
                     return False
@@ -577,10 +721,8 @@ class SoulVozApp:
         try:
             model = self._asegurar_modelo()
             self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8")
-            # Reconocedor rápido con gramática cerrada para comandos
             rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(GRAMATICA, ensure_ascii=False))
             rec_cmd.SetWords(False)
-            # Reconocedor libre solo se usa cuando el usuario pide buscar algo abierto
             rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
             rec_libre.SetWords(False)
 
