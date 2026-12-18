@@ -24,6 +24,34 @@
   'use strict';
   if (window.top !== window.self) return;
 
+  const clickEnIndice = (selectores, indice = 1, intentos = 10, onFound = null) => {
+    const idx = Math.max(0, (parseInt(indice, 10) || 1) - 1);
+    const vistos = new Set();
+    const candidatos = [];
+    for (const sel of selectores) {
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const clave = el.href || el.closest('ytd-video-renderer, ytd-rich-item-renderer, yt-lockup-view-model, [data-uia="video-card"], .title-card') || el;
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        candidatos.push(el);
+      }
+      if (candidatos.length > idx) break;
+    }
+    const target = candidatos[idx];
+    if (target) {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (onFound) onFound(target);
+      else target.click();
+      return true;
+    }
+    if (intentos > 0) {
+      setTimeout(() => clickEnIndice(selectores, indice, intentos - 1, onFound), 400);
+    }
+    return false;
+  };
+
   const clickConEspera = (selectores, intentos = 20, onClicked = null) => {
     for (const sel of selectores) {
       const lista = document.querySelectorAll(sel);
@@ -173,8 +201,9 @@
     const v = document.querySelector('video');
 
     if (accion === 'primer_video') {
+      const idx = parseInt(data.indice, 10) || 1;
       if (host.includes('youtube.com')) {
-        clickConEspera([
+        clickEnIndice([
           'ytd-video-renderer:not([is-shorts]) a#video-title',
           'ytd-video-renderer a#video-title',
           'ytd-video-renderer a#thumbnail',
@@ -182,28 +211,47 @@
           'ytd-rich-item-renderer a#video-title-link',
           'ytd-rich-item-renderer a[href*="/watch?v="]',
           '#contents a[href*="/watch?v="]',
-        ], 10);
+        ], idx, 10);
       } else if (host.includes('netflix.com')) {
-        const card = document.querySelector(
-          '[data-uia="search-page"] [data-uia="video-card"], [data-uia="search-page"] .title-card a, ' +
-          '[data-uia="video-card"] a, [data-uia="video-card"], .galleryContent .title-card a, ' +
-          '.title-card a, a[role="link"][href*="/watch/"], a[role="link"][href*="/title/"]'
-        );
-        if (card) activarTarjetaNetflix(card);
-        else clickConEspera(['.title-card a', 'a[href*="/watch/"]', '[data-uia="search-page"] button'], 8);
+        clickEnIndice([
+          '[data-uia="search-page"] [data-uia="video-card"]',
+          '[data-uia="search-page"] .title-card a',
+          '[data-uia="video-card"] a',
+          '[data-uia="video-card"]',
+          '.galleryContent .title-card a',
+          '.title-card a',
+          'a[role="link"][href*="/watch/"]',
+          'a[role="link"][href*="/title/"]',
+        ], idx, 8, card => activarTarjetaNetflix(card));
       } else if (host.includes('disneyplus.com')) {
-        clickConEspera(['[data-testid="search-results"] a', 'a[href*="/video/"]', 'a[href*="/browse/"]'], 8);
+        clickEnIndice(['[data-testid="search-results"] a', 'a[href*="/video/"]', 'a[href*="/browse/"]'], idx, 8);
       } else if (host.includes('max.com')) {
-        clickConEspera(['[data-testid*="tile"] a', 'a[href*="/video/"]'], 8);
+        clickEnIndice(['[data-testid*="tile"] a', 'a[href*="/video/"]'], idx, 8);
       } else if (host.includes('primevideo.com')) {
-        clickConEspera(['[data-testid="card"] a', 'a[href*="/detail/"]'], 8);
+        clickEnIndice(['[data-testid="card"] a', 'a[href*="/detail/"]'], idx, 8);
       } else if (host.includes('twitch.tv')) {
-        clickConEspera(['a[data-a-target="preview-card-image-link"]', 'article a[href^="/"]'], 8);
+        clickEnIndice(['a[data-a-target="preview-card-image-link"]', 'article a[href^="/"]'], idx, 8);
       } else if (host.includes('flow.com.ar')) {
-        clickConEspera(['a[href*="/player"]', '.slick-slide a', 'article a'], 8);
+        clickEnIndice(['a[href*="/player"]', '.slick-slide a', 'article a'], idx, 8);
       }
     } else if (accion === 'primer_enlace' && host.includes('google.')) {
-      clickConEspera(['#search a:has(h3)', '#rso a:has(h3)'], 5);
+      clickEnIndice(['#search a:has(h3)', '#rso a:has(h3)'], parseInt(data.indice, 10) || 1, 5);
+    } else if (accion === 'like_video') {
+      if (host.includes('youtube.com')) {
+        clickConEspera([
+          'like-button-view-model button',
+          '#top-level-buttons-computed like-button-view-model button',
+          'ytd-segmented-like-dislike-button-renderer like-button-view-model button',
+          'button[aria-label*="Me gusta"]',
+          'button[aria-label*="like" i]',
+        ], 5);
+      }
+    } else if (accion === 'ver_comentarios') {
+      if (host.includes('youtube.com')) {
+        const com = document.querySelector('ytd-comments#comments, #comments');
+        if (com) com.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else window.scrollBy({ top: 650, behavior: 'smooth' });
+      }
     } else if (accion === 'netflix_ultimo' && host.includes('netflix.com')) {
       if (!location.pathname.startsWith('/browse')) {
         location.href = 'https://www.netflix.com/browse#soul-ultimo';

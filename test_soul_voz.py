@@ -33,7 +33,7 @@ def crear_app_prueba():
     app._hablar = lambda _msg: None
     app._abrir_faltantes = lambda cmd: app.eventos.append(("abrir", cmd["nombre"]))
     app._buscar = lambda plat, q: app.eventos.append(("buscar", plat, q))
-    app._seleccionar_primero = lambda tipo: app.eventos.append(("primero", tipo))
+    app._seleccionar_primero = lambda tipo, indice=1: app.eventos.append(("primero", tipo, indice))
     app._ajustar_volumen_video = lambda subir, pct, fallback_pc=True: app.eventos.append(("vol_video", subir, pct, fallback_pc))
     app._enviar_puente_con_fallback = lambda payload, fb=None: app.eventos.append(("puente", payload))
     return app
@@ -67,7 +67,19 @@ class TestSoulVoz(unittest.TestCase):
     def test_seleccionar_primer_video_inmediato(self):
         app = crear_app_prueba()
         self.assertTrue(app._procesar("soul selecciona el primer video", False))
-        self.assertIn(("primero", "primer_video"), app.eventos)
+        self.assertIn(("primero", "primer_video", 1), app.eventos)
+
+        self.assertTrue(app._procesar("soul seleccionar el segundo video", True))
+        self.assertIn(("primero", "primer_video", 2), app.eventos)
+
+        self.assertTrue(app._procesar("soul tercer enlace", True))
+        self.assertIn(("primero", "primer_enlace", 3), app.eventos)
+
+        self.assertTrue(app._procesar("soul dale like", True))
+        self.assertIn(("puente", {"accion": "like_video"}), app.eventos)
+
+        self.assertTrue(app._procesar("soul ver comentarios", True))
+        self.assertIn(("puente", {"accion": "ver_comentarios"}), app.eventos)
 
     def test_buscar_en_youtube(self):
         app = crear_app_prueba()

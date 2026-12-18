@@ -94,10 +94,17 @@ PESTANA_RE = re.compile(
 CERRAR_PESTANA_RE = re.compile(
     r"\b(?:cierra|cerrar)\s+(?:(?:la\s+)?(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana|(?:esta\s+|la\s+)?pestana)\b"
 )
-PRIMER_VIDEO_RE = re.compile(
-    r"\bprimer[ao]?\s+(?:videos?|peliculas?|series?|resultados?)\b"
+ORDINAL_SELECCION_PAT = (
+    r"primer[ao]?|segund[ao]|tercer[ao]?|cuart[ao]|quint[ao]|sext[ao]|septim[ao]|octav[ao]|noven[ao]|decim[ao]|ultim[ao]|\d{1,2}"
 )
-PRIMER_ENLACE_RE = re.compile(r"\bprimer[ao]?\s+(?:enlaces?|links?)\b")
+PRIMER_VIDEO_RE = re.compile(
+    rf"\b(?:({ORDINAL_SELECCION_PAT})\s+(?:videos?|peliculas?|series?|resultados?)|(?:videos?|peliculas?|series?|resultados?)\s+(?:numero\s+)?(\d{{1,2}}|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez))\b"
+)
+PRIMER_ENLACE_RE = re.compile(
+    rf"\b(?:({ORDINAL_SELECCION_PAT})\s+(?:enlaces?|links?)|(?:enlaces?|links?)\s+(?:numero\s+)?(\d{{1,2}}|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez))\b"
+)
+LIKE_RE = re.compile(r"\b(?:da(?:r|le)?\s+)?(?:like|me\s+gusta)\b")
+COMENTARIOS_RE = re.compile(r"\b(?:ver\s+|ir\s+a\s+|abre\s+|abrir\s+|mostra(?:r)?\s+)?(?:los\s+)?comentarios?\b")
 PERFIL_RE = re.compile(
     r"\b(?:selecciona(?:r)?|elegi(?:r)?|entra(?:r)?(?:\s+al)?|abre|abrir)?\s*"
     r"(?:el\s+|al\s+)?(?:(primer|primero|segundo|segunda|tercer|tercero|tercera|\d)\s+)?perfil(?:\s+(\d))?\b"
@@ -156,11 +163,12 @@ GRAMATICA_BASE = [
     "pon", "pone", "abrir", "abre", "netflix",
     "youtube", "inicio", "volver", "google", "disney", "plus", "max", "hbo", "prime", "flow", "america", "tv", "twitch", "whatsapp",
     "dormir", "silencio", "despertar", "escribi", "escribe", "escribir", "dicta", "dictar",
-    "busca", "buscar", "busco", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
+    "busca", "buscar", "busco", "en", "selecciona", "seleccionar", "elige", "elegir", "cambia", "ir", "ve", "a",
     "cierra", "cerrar", "esta", "entra", "entrar",
     "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
-    "cuarta", "cuarto", "quinta", "quinto", "sexta", "sexto", "octava", "octavo", "novena", "noveno", "decimo", "ultima",
-    "pestana", "perfil", "video", "videos", "pelicula", "serie", "enlace", "link", "resultado",
+    "cuarta", "cuarto", "quinta", "quinto", "sexta", "sexto", "septima", "septimo", "octava", "octavo", "novena", "noveno", "decima", "decimo", "ultima", "ultimo",
+    "pestana", "perfil", "video", "videos", "pelicula", "serie", "enlace", "link", "resultado", "numero",
+    "like", "dale", "me", "gusta", "comentarios", "comentario", "ver",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subi", "baja", "volumen", "mi", "computadora", "pc", "del", "el", "la",
     "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
@@ -758,17 +766,17 @@ class SoulVozApp:
 
         self._enviar_puente_con_fallback({"accion": "vol_video", "delta": delta}, fb)
 
-    def _seleccionar_primero(self, tipo: str) -> None:
-        etiqueta = "primer video" if tipo == "primer_video" else "primer enlace"
+    def _seleccionar_primero(self, tipo: str, indice: int = 1) -> None:
+        etiqueta = f"video {indice}" if tipo == "primer_video" else f"enlace {indice}"
         self._set_estado(f"👆 Seleccionando {etiqueta}...", "Ejecutando en el navegador", "#38BDF8")
 
         def fb():
-            if tipo == "primer_video" and self.ultima_busqueda_yt:
+            if tipo == "primer_video" and indice == 1 and self.ultima_busqueda_yt:
                 video_url = primer_video_youtube(self.ultima_busqueda_yt)
                 if video_url:
                     abrir_en_chrome(video_url)
 
-        self._enviar_puente_con_fallback({"accion": tipo}, fb)
+        self._enviar_puente_con_fallback({"accion": tipo, "indice": indice}, fb)
 
     def _procesar_busqueda_libre(self, texto: str, es_final: bool) -> bool:
         consulta = texto.replace("[unk]", "").strip().lower()
@@ -1046,14 +1054,32 @@ class SoulVozApp:
             self._ui(self._ultimo_netflix)
             return True
 
-        if PRIMER_VIDEO_RE.search(orden):
+        vm = PRIMER_VIDEO_RE.search(orden)
+        if vm:
+            val = vm.group(1) or vm.group(2)
+            idx = ORDINALES_PESTANA.get(val) or texto_a_numero(val) or 1
             self.armado_hasta = 0.0
-            self._ui(lambda: self._seleccionar_primero("primer_video"))
+            self._ui(lambda i=idx: self._seleccionar_primero("primer_video", i))
             return True
 
-        if PRIMER_ENLACE_RE.search(orden):
+        em = PRIMER_ENLACE_RE.search(orden)
+        if em:
+            val = em.group(1) or em.group(2)
+            idx = ORDINALES_PESTANA.get(val) or texto_a_numero(val) or 1
             self.armado_hasta = 0.0
-            self._ui(lambda: self._seleccionar_primero("primer_enlace"))
+            self._ui(lambda i=idx: self._seleccionar_primero("primer_enlace", i))
+            return True
+
+        if LIKE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("👍 Dando Like", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "like_video"}))
+            return True
+
+        if COMENTARIOS_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("💬 Yendo a comentarios", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "ver_comentarios"}))
             return True
 
         if es_final and recodificar_libre is not None and (
