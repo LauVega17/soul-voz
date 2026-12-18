@@ -183,16 +183,33 @@
 
   const activarTarjetaNetflix = el => {
     if (!el) return;
+    el.scrollIntoView({ block: 'center' });
     el.focus();
     el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    const watchDirecto = el.matches('a[href*="/watch/"]') ? el : el.querySelector('a[href*="/watch/"]');
+    if (watchDirecto) {
+      watchDirecto.click();
+      return;
+    }
     el.click();
-    // Si abrió la ficha/modal de la serie, tocamos Reproducir automáticamente
-    setTimeout(() => {
+    // Si abrió la ficha/modal de la serie, reintentamos buscar Reproducir (PCs lentas tardan >700ms)
+    const intentarPlay = (restantes = 8) => {
+      if (location.pathname.includes('/watch/')) return;
       const playBtn = document.querySelector(
-        '[data-uia="play-button"], [aria-label="Reproducir"], [aria-label="Play"], a[href*="/watch/"]'
+        '[role="dialog"] [data-uia="play-button"], [role="dialog"] [aria-label*="Reproducir"], ' +
+        '[role="dialog"] [aria-label*="Play"], [role="dialog"] a[href*="/watch/"], ' +
+        '[data-uia="play-button"], [aria-label="Reproducir"], [aria-label="Play"]'
       );
-      if (playBtn && playBtn !== el) playBtn.click();
-    }, 700);
+      if (playBtn && playBtn !== el) {
+        const r = playBtn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          playBtn.click();
+          return;
+        }
+      }
+      if (restantes > 0) setTimeout(() => intentarPlay(restantes - 1), 350);
+    };
+    setTimeout(() => intentarPlay(), 450);
   };
 
   const ejecutar = data => {
@@ -296,6 +313,7 @@
       }
       const buscarSeguirViendo = (intentos = 15) => {
         const selectores = [
+          '[data-list-context="continueWatching"] a[href*="/watch/"]',
           '[data-list-context="continueWatching"] [data-uia="video-card"]',
           '[data-list-context="continueWatching"] .title-card a',
           '[data-list-context="continueWatching"] a[role="link"]',
@@ -311,13 +329,13 @@
             return;
           }
         }
-        // Búsqueda jerárquica por LoLoMo (.lolomoRow -> h2)
+        // Búsqueda jerárquica por LoLoMo (.lolomoRow -> h2 / header)
         const filas = Array.from(document.querySelectorAll('.lolomoRow, section, [data-list-context]'));
         for (const fila of filas) {
-          const h = fila.querySelector('h2, .rowHeader, .row-header-title');
+          const h = fila.querySelector('h2, .rowHeader, .row-header-title, [class*="rowHeader"]');
           const txt = (h?.innerText || '').toLowerCase();
           if (txt.includes('seguir viendo') || txt.includes('continuar viendo') || txt.includes('continue watching')) {
-            const target = fila.querySelector('[data-uia="video-card"], a[role="link"], a[href*="/watch/"], a[href*="/title/"], .title-card a, button');
+            const target = fila.querySelector('a[href*="/watch/"], [data-uia="video-card"], a[role="link"], a[href*="/title/"], .title-card a, button');
             if (target) {
               console.log('[SoulPuente] Click seguir viendo (lolomoRow):', target);
               activarTarjetaNetflix(target);
@@ -325,7 +343,7 @@
             }
           }
         }
-        if (intentos === 10) window.scrollBy(0, 450); // Ayuda a disparar lazy-loading si no está arriba
+        if (intentos === 11 || intentos === 7) window.scrollBy(0, 450); // Dispara lazy-loading
         const watchLink = document.querySelector('[data-uia="play-button"], a[href*="/watch/"]');
         if (watchLink && intentos < 5) {
           console.log('[SoulPuente] Click primer play/watch:', watchLink);
