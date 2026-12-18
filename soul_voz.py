@@ -1,11 +1,9 @@
 import audioop
 from collections import deque
-import ctypes
 import json
 import os
 import queue
 import re
-import shutil
 import subprocess
 import sys
 
@@ -20,16 +18,41 @@ import tkinter as tk
 from tkinter import ttk
 import urllib.parse
 import urllib.request
-import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-if sys.platform == "win32":
-    import winreg
-
 import sounddevice as sd
 from vosk import KaldiRecognizer, Model, SetLogLevel
+
+try:
+    import pyttsx3
+except Exception:
+    pyttsx3 = None
+
+try:
+    import pystray
+    from PIL import Image
+except Exception:
+    pystray = None
+    Image = None
+
+from editor_comandos import EditorComandosDialog, cargar_config, compilar_comandos, guardar_config
+from sistema_win import (
+    abrir_en_chrome,
+    abrir_lupa_windows,
+    alternar_narrador_windows,
+    autostart_activo,
+    cambiar_volumen_pc,
+    cerrar_pestana_navegador,
+    configurar_autostart,
+    enfocar_navegador_visible,
+    enviar_combo,
+    pegar_texto,
+    pulsar_tecla,
+    seleccionar_pestana_navegador,
+    titulos_ventanas_abiertas,
+)
 
 SetLogLevel(-1)
 
@@ -40,22 +63,24 @@ else:
     APP_DIR = Path(__file__).resolve().parent
     RES_DIR = APP_DIR
 
-MODEL_NAME = "vosk-model-small-es-0.42"
-MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
 COMANDOS_FILE = APP_DIR / "comandos.json"
+CONFIG_FILE = APP_DIR / "config.json"
+
+IDIOMAS = {
+    "es": ("Español", "vosk-model-small-es-0.42"),
+    "en": ("English", "vosk-model-small-en-us-0.15"),
+    "pt": ("Português", "vosk-model-small-pt-0.3"),
+}
 
 SAMPLE_RATE = 16000
-BLOCK_SIZE = 4000  # 250 ms: buen equilibrio entre velocidad y bajo CPU en dual-core
+BLOCK_SIZE = 4000  # 250 ms: equilibrio entre velocidad y bajo CPU en dual-core
 BRIDGE_PORT = 8765
 
+PLATAFORMAS_PAT = r"youtube|google|netflix|ne[tf]?\s*fli[cxks]*|disney(?:\s*plus)?|max|hbo|prime(?:\s*video)?|flow|twitch"
 WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
-NETFLIX_RE = re.compile(r"\b(?:netflix|ne[tf]?\s*fli[cxks]*)\b")
-BUSCAR_EN_RE = re.compile(
-    r"\bbusc(?:a(?:r|me)?|o)\s+(?:en\s+)?(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)(?:\s+(.*))?$"
-)
-BUSCAR_X_EN_RE = re.compile(
-    r"\bbusc(?:a(?:r|me)?|o)\s+(.+?)\s+en\s+(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)\b"
-)
+BUSCAR_EN_RE = re.compile(rf"\bbusc(?:a(?:r|me)?|o)\s+(?:en\s+)?({PLATAFORMAS_PAT})(?:\s+(.*))?$")
+BUSCAR_X_EN_RE = re.compile(rf"\bbusc(?:a(?:r|me)?|o)\s+(.+?)\s+en\s+({PLATAFORMAS_PAT})\b")
+ESCRIBI_RE = re.compile(r"\b(?:escrib[ieí]|dicta(?:r)?|texto)\b(?:\s+(.*))?$")
 ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
 VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolumen\b|\bvolumen\s+(?:arriba|mas|alto)\b")
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
@@ -76,7 +101,6 @@ PERFIL_RE = re.compile(
     r"(?:el\s+|al\s+)?(?:(primer|primero|segundo|segunda|tercer|tercero|tercera|\d)\s+)?perfil(?:\s+(\d))?\b"
 )
 
-# Controles multimedia, navegación y apagado
 PAUSA_PLAY_RE = re.compile(r"\b(?:pausa(?:r)?|play|reanuda(?:r)?|segui(?:r)?)\b")
 PANTALLA_COMPLETA_RE = re.compile(r"\bpantalla\s+completa\b")
 MUTE_RE = re.compile(r"\b(?:mute|silencia(?:r)?|quita(?:r)?\s+(?:el\s+)?sonido|sonido)\b")
@@ -91,6 +115,8 @@ SCROLL_CONT_ARRIBA_RE = re.compile(r"\b(?:e?scrol+ea(?:r)?|desliza(?:r)?)\s+(?:p
 PARAR_SCROLL_RE = re.compile(r"\b(?:para(?:r)?|deten(?:te|er)?)\b")
 APAGAR_RE = re.compile(r"\bapaga(?:r)?\s+(?:la\s+)?(?:compu|computadora|pc)\b")
 CANCELAR_APAGADO_RE = re.compile(r"\bcancela(?:r)?\s+(?:el\s+)?apagado\b")
+LUPA_RE = re.compile(r"\b(?:abre\s+|abrir\s+)?(?:la\s+)?lupa\b")
+NARRADOR_RE = re.compile(r"\bnarrador\b|\blee\s+esto\b")
 
 ORDINALES_PESTANA = {
     "primera": 1, "primero": 1, "primer": 1,
@@ -117,12 +143,13 @@ NUM_DECENAS = {
 GRAMATICA_BASE = [
     "sol", "soul", "todo", "lo", "de", "gran", "hermano",
     "pon", "pone", "abrir", "abre", "netflix", "neflix", "net", "flix",
-    "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
+    "youtube", "inicio", "volver", "google", "disney", "plus", "max", "hbo", "prime", "flow", "twitch", "whatsapp",
+    "dormir", "silencio", "despertar", "escribi", "escribe", "escribir", "dicta", "dictar",
     "busca", "buscar", "busco", "buscame", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
-    "cierra", "cerrar", "esta",
+    "cierra", "cerrar", "esta", "entra", "entrar",
     "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
     "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
-    "pestana", "perfil", "entra", "entrar", "video", "pelicula", "serie", "enlace", "link", "resultado",
+    "pestana", "perfil", "video", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
     "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
@@ -130,6 +157,7 @@ GRAMATICA_BASE = [
     "mute", "silenciar", "sonido", "adelanta", "adelantar", "retrocede", "retroceder",
     "siguiente", "proximo", "episodio", "capitulo", "atras", "arriba", "abajo",
     "scrolea", "escrolea", "scrollea", "scrolear", "para", "detente", "detener",
+    "lupa", "narrador", "lee", "esto", "llama", "llamar",
     "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minutos", "hora",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
     "diez", "once", "doce", "quince", "veinte", "veinticinco",
@@ -137,74 +165,9 @@ GRAMATICA_BASE = [
     "[unk]",
 ]
 
-COMANDOS_DEFAULT = [
-    {
-        "nombre": "Todo lo de Gran Hermano",
-        "frases": ["todo lo de gran hermano", "todo gran hermano"],
-        "items": [
-            {"url": "https://www.directvgo.com/", "titulo": ["directv", "dgo"]},
-            {"url": "https://www.youtube.com/results?search_query=gran+hermano+hoy", "titulo": ["youtube"]},
-        ],
-    },
-    {
-        "nombre": "Gran Hermano (DGO)",
-        "frases": ["gran hermano"],
-        "items": [{"url": "https://www.directvgo.com/", "titulo": ["directv", "dgo"]}],
-    },
-    {
-        "nombre": "Netflix",
-        "frases": ["netflix"],
-        "items": [{"url": "https://www.netflix.com/browse", "titulo": ["netflix"]}],
-    },
-    {
-        "nombre": "YouTube",
-        "frases": ["youtube"],
-        "items": [{"url": "https://www.youtube.com/", "titulo": ["youtube"]}],
-    },
-    {
-        "nombre": "Google",
-        "frases": ["inicio", "volver", "google"],
-        "items": [{"url": "https://www.google.com/", "titulo": ["google"]}],
-    },
-]
 
-
-def cargar_comandos() -> tuple[list[dict], list[str]]:
-    """Carga comandos.json (lo crea si no existe) y agrega sus palabras a la gramática."""
-    if not COMANDOS_FILE.exists():
-        try:
-            COMANDOS_FILE.write_text(json.dumps(COMANDOS_DEFAULT, indent=2, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
-
-    raw = COMANDOS_DEFAULT
-    if COMANDOS_FILE.exists():
-        try:
-            raw = json.loads(COMANDOS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            raw = COMANDOS_DEFAULT
-
-    palabras_extra = set()
-    comandos = []
-    for c in raw:
-        frases = []
-        for f in c.get("frases", []):
-            palabras_extra.update(f.lower().split())
-            if f.lower() == "netflix":
-                frases.append(NETFLIX_RE)
-            elif "todo" in f.lower() and "gran hermano" in f.lower():
-                frases.append(re.compile(r"\btodo\b.*\bhermano\b"))
-            else:
-                frases.append(f.lower())
-        items = [(it["url"], it.get("titulo", [])) for it in c.get("items", [])]
-        comandos.append({"nombre": c.get("nombre", "Sitio"), "frases": frases, "items": items})
-
-    gramatica = list(dict.fromkeys(GRAMATICA_BASE + sorted(palabras_extra)))
-    return comandos, gramatica
-
-
-def ruta_modelo() -> Path:
-    local = APP_DIR / MODEL_NAME
+def ruta_modelo(model_name: str) -> Path:
+    local = APP_DIR / model_name
     if local.exists():
         return local
     try:
@@ -215,30 +178,7 @@ def ruta_modelo() -> Path:
     except OSError:
         base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SoulVoz"
         base.mkdir(parents=True, exist_ok=True)
-        return base / MODEL_NAME
-
-
-def encontrar_chrome() -> str | None:
-    candidatos = [
-        shutil.which("chrome"),
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        str(Path(os.environ.get("LOCALAPPDATA", "")) / r"Google\Chrome\Application\chrome.exe"),
-    ]
-    for ruta in candidatos:
-        if ruta and Path(ruta).is_file():
-            return str(ruta)
-    return None
-
-
-CHROME_PATH = encontrar_chrome()
-
-
-def abrir_en_chrome(url: str) -> None:
-    if CHROME_PATH:
-        subprocess.Popen([CHROME_PATH, url])
-    else:
-        webbrowser.open_new_tab(url)
+        return base / model_name
 
 
 def texto_a_numero(texto: str) -> int | None:
@@ -257,138 +197,6 @@ def texto_a_numero(texto: str) -> int | None:
     return max(1, min(100, total)) if encontrado else None
 
 
-def cambiar_volumen_pc(subir: bool, porcentaje: int = 10) -> None:
-    if sys.platform != "win32":
-        return
-    pasos = max(1, round(porcentaje / 2))
-    vk = 0xAF if subir else 0xAE
-    for _ in range(pasos):
-        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
-
-
-def _pulsar_tecla(vk: int) -> None:
-    if sys.platform == "win32":
-        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
-
-
-def _enfocar_navegador_visible():
-    if sys.platform != "win32":
-        return None
-    user32 = ctypes.windll.user32
-    marcas = ("chrome", "edge", "firefox", "mozilla", "brave", "opera")
-    objetivo = None
-
-    def es_navegador(hwnd) -> bool:
-        if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
-            return False
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return False
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        titulo = buf.value.lower()
-        return any(m in titulo for m in marcas)
-
-    fg = user32.GetForegroundWindow()
-    if es_navegador(fg):
-        objetivo = fg
-    else:
-        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-        def callback(hwnd, _lparam):
-            nonlocal objetivo
-            if es_navegador(hwnd):
-                objetivo = hwnd
-                return False
-            return True
-
-        user32.EnumWindows(enum_proc(callback), 0)
-
-    if objetivo:
-        user32.SetForegroundWindow(objetivo)
-        time.sleep(0.05)
-    return objetivo
-
-
-def _enviar_combo(vk_mod: int, vk_tecla: int) -> None:
-    user32 = ctypes.windll.user32
-    keyup = 0x0002
-    user32.keybd_event(vk_mod, 0, 0, 0)
-    user32.keybd_event(vk_tecla, 0, 0, 0)
-    user32.keybd_event(vk_tecla, 0, keyup, 0)
-    user32.keybd_event(vk_mod, 0, keyup, 0)
-
-
-def seleccionar_pestana_navegador(indice: int) -> bool:
-    if not _enfocar_navegador_visible():
-        return False
-    _enviar_combo(0x11, 0x30 + max(1, min(9, indice)))
-    return True
-
-
-def cerrar_pestana_navegador(indice: int | None = None) -> bool:
-    if not _enfocar_navegador_visible():
-        return False
-    if indice is not None:
-        _enviar_combo(0x11, 0x30 + max(1, min(9, indice)))
-        time.sleep(0.06)
-    _enviar_combo(0x11, 0x57)  # Ctrl + W
-    return True
-
-
-def autostart_activo() -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
-            winreg.QueryValueEx(k, "SoulVoz")
-            return True
-    except OSError:
-        return False
-
-
-def configurar_autostart(activar: bool) -> None:
-    if sys.platform != "win32":
-        return
-    ruta_run = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ruta_run, 0, winreg.KEY_SET_VALUE) as k:
-        if activar:
-            if getattr(sys, "frozen", False):
-                cmd = f'"{sys.executable}"'
-            else:
-                pyw = Path(sys.executable).with_name("pythonw.exe")
-                exe = pyw if pyw.exists() else Path(sys.executable)
-                cmd = f'"{exe}" "{Path(__file__).resolve()}"'
-            winreg.SetValueEx(k, "SoulVoz", 0, winreg.REG_SZ, cmd)
-        else:
-            try:
-                winreg.DeleteValue(k, "SoulVoz")
-            except OSError:
-                pass
-
-
-def titulos_ventanas_abiertas() -> list[str]:
-    if sys.platform != "win32":
-        return []
-    user32 = ctypes.windll.user32
-    titulos: list[str] = []
-    enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def callback(hwnd, _lparam):
-        if user32.IsWindowVisible(hwnd):
-            length = user32.GetWindowTextLengthW(hwnd)
-            if length > 0:
-                buf = ctypes.create_unicode_buffer(length + 1)
-                user32.GetWindowTextW(hwnd, buf, length + 1)
-                titulos.append(buf.value.lower())
-        return True
-
-    user32.EnumWindows(enum_proc(callback), 0)
-    return titulos
-
-
 def coincide(orden: str, patron) -> bool:
     return bool(patron.search(orden)) if isinstance(patron, re.Pattern) else patron in orden
 
@@ -398,6 +206,16 @@ def normalizar_plataforma(texto: str) -> str:
         return "youtube"
     if "google" in texto:
         return "google"
+    if "disney" in texto:
+        return "disney"
+    if "max" in texto or "hbo" in texto:
+        return "max"
+    if "prime" in texto:
+        return "prime"
+    if "flow" in texto:
+        return "flow"
+    if "twitch" in texto:
+        return "twitch"
     return "netflix"
 
 
@@ -414,13 +232,24 @@ def primer_video_youtube(consulta: str) -> str | None:
     return None
 
 
+def listar_microfonos() -> list[tuple[int | None, str]]:
+    """Lista dispositivos de entrada disponibles sin duplicados obvios."""
+    dispositivos: list[tuple[int | None, str]] = [(None, "Predeterminado de Windows")]
+    try:
+        for idx, dev in enumerate(sd.query_devices()):
+            if dev.get("max_input_channels", 0) > 0:
+                nombre = dev.get("name", f"Mic {idx}")[:36]
+                dispositivos.append((idx, f"{idx}: {nombre}"))
+    except Exception:
+        pass
+    return dispositivos
+
+
 class SoulVozApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Soul Voz")
-        self.root.geometry("490x540")
         self.root.resizable(False, False)
-        self.root.configure(bg="#0B1120")
 
         ico = RES_DIR / "soul.ico"
         if ico.exists():
@@ -429,188 +258,310 @@ class SoulVozApp:
             except tk.TclError:
                 pass
 
-        self.comandos, self.gramatica = cargar_comandos()
+        self.cfg = cargar_config(CONFIG_FILE)
+        self.comandos, self.gramatica = compilar_comandos(COMANDOS_FILE, GRAMATICA_BASE)
+
         self.dormido = False
         self.pausado = False
         self.cerrando = False
         self.scrolleando = False
+        self.reiniciar_audio = threading.Event()
+        self.recargar_modelo = threading.Event()
         self.armado_hasta = 0.0
         self.busqueda_pendiente: tuple[str, float] | None = None
+        self.dictado_pendiente: float = 0.0
         self.ultima_busqueda_yt: str | None = None
         self.accion_pendiente: dict | None = None
         self.accion_lock = threading.Lock()
         self.audio_q: queue.Queue[bytes] = queue.Queue()
+        self.tts_q: queue.Queue[str] = queue.Queue()
         self._ultimo_estado_ui: tuple[str, str, str, str] | None = None
         self._ganancia_agc = 1.0
+        self._nivel_vu = 0
+        self._tray_icon = None
+
         self.var_autostart = tk.BooleanVar(value=autostart_activo())
+        self.var_tts = tk.BooleanVar(value=bool(self.cfg.get("tts", True)))
+        self.var_alto_contraste = tk.BooleanVar(value=bool(self.cfg.get("alto_contraste", False)))
+        self.microfonos = listar_microfonos()
 
         self._configurar_estilos()
         self._construir_ui()
+        self._aplicar_tema()
         self.root.protocol("WM_DELETE_WINDOW", self._al_cerrar)
+
+        threading.Thread(target=self._worker_tts, daemon=True).start()
         threading.Thread(target=self._iniciar_puente_http, daemon=True).start()
         threading.Thread(target=self._iniciar_motor, daemon=True).start()
 
     def _configurar_estilos(self) -> None:
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure("Soul.Horizontal.TProgressbar", troughcolor="#0F172A", background="#38BDF8", thickness=8)
-        style.configure("Soul.TNotebook", background="#162032", borderwidth=0)
-        style.configure("Soul.TNotebook.Tab", background="#1E293B", foreground="#94A3B8", padding=(10, 5), font=("Segoe UI", 8, "bold"))
-        style.map("Soul.TNotebook.Tab", background=[("selected", "#0284C7")], foreground=[("selected", "#F8FAFC")])
+        self.style = ttk.Style()
+        self.style.theme_use("clam")
 
     def _construir_ui(self) -> None:
-        # Encabezado con logo + pill de estado en vivo
-        header = tk.Frame(self.root, bg="#0B1120")
-        header.pack(fill="x", padx=20, pady=(16, 10))
+        self.header = tk.Frame(self.root)
+        self.header.pack(fill="x", padx=20, pady=(14, 8))
 
         png = RES_DIR / "soul.png"
         if png.exists():
             try:
                 self.logo_img = tk.PhotoImage(file=str(png)).subsample(2, 2)
-                tk.Label(header, image=self.logo_img, bg="#0B1120").pack(side="left", padx=(0, 12))
+                self.lbl_logo = tk.Label(self.header, image=self.logo_img)
+                self.lbl_logo.pack(side="left", padx=(0, 12))
             except tk.TclError:
-                pass
+                self.lbl_logo = None
+        else:
+            self.lbl_logo = None
 
-        titulos = tk.Frame(header, bg="#0B1120")
-        titulos.pack(side="left", fill="x", expand=True)
-        tk.Label(titulos, text="Soul Voz", font=("Segoe UI", 18, "bold"), fg="#F8FAFC", bg="#0B1120").pack(anchor="w")
-        tk.Label(titulos, text="Asistente de voz local para tu PC", font=("Segoe UI", 9), fg="#64748B", bg="#0B1120").pack(anchor="w")
+        self.titulos_box = tk.Frame(self.header)
+        self.titulos_box.pack(side="left", fill="x", expand=True)
+        self.lbl_titulo = tk.Label(self.titulos_box, text="Soul Voz")
+        self.lbl_titulo.pack(anchor="w")
+        self.lbl_subtitulo = tk.Label(self.titulos_box, text="Asistente de voz local para tu PC")
+        self.lbl_subtitulo.pack(anchor="w")
 
-        self.pill = tk.Label(
-            header,
-            text="● INICIANDO",
-            font=("Segoe UI", 8, "bold"),
-            fg="#38BDF8",
-            bg="#162032",
-            padx=10,
-            pady=4,
-        )
+        self.pill = tk.Label(self.header, text="● INICIANDO", padx=10, pady=4)
         self.pill.pack(side="right", anchor="n", pady=4)
 
-        # Tarjeta principal de estado
-        card = tk.Frame(self.root, bg="#162032", highlightbackground="#263449", highlightthickness=1)
-        card.pack(fill="x", padx=20, pady=6)
+        # Tarjeta de estado + VU meter
+        self.card = tk.Frame(self.root, highlightthickness=1)
+        self.card.pack(fill="x", padx=20, pady=6)
 
-        self.lbl_estado = tk.Label(
-            card,
-            text="⏳ Preparando motor de voz...",
-            font=("Segoe UI", 12, "bold"),
-            fg="#38BDF8",
-            bg="#162032",
-            anchor="w",
-        )
-        self.lbl_estado.pack(fill="x", padx=14, pady=(12, 3))
+        self.lbl_estado = tk.Label(self.card, text="⏳ Preparando motor de voz...", anchor="w")
+        self.lbl_estado.pack(fill="x", padx=14, pady=(10, 2))
 
-        self.lbl_detalle = tk.Label(
-            card,
-            text="Iniciando...",
-            font=("Segoe UI", 9),
-            fg="#CBD5E1",
-            bg="#162032",
-            anchor="w",
-        )
-        self.lbl_detalle.pack(fill="x", padx=14, pady=(0, 10))
+        self.lbl_detalle = tk.Label(self.card, text="Iniciando...", anchor="w")
+        self.lbl_detalle.pack(fill="x", padx=14, pady=(0, 6))
 
-        self.barra = ttk.Progressbar(card, mode="determinate", maximum=100, style="Soul.Horizontal.TProgressbar")
-        self.barra.pack(fill="x", padx=14, pady=(0, 12))
+        self.barra = ttk.Progressbar(self.card, mode="determinate", maximum=100, style="Soul.Horizontal.TProgressbar")
+        self.barra.pack(fill="x", padx=14, pady=(0, 6))
 
-        # Guía de comandos por pestañas (compacta y clara)
-        nb = ttk.Notebook(self.root, style="Soul.TNotebook")
-        nb.pack(fill="both", expand=True, padx=20, pady=8)
+        self.vu_frame = tk.Frame(self.card)
+        self.vu_frame.pack(fill="x", padx=14, pady=(0, 10))
+        self.lbl_vu = tk.Label(self.vu_frame, text="🎤 Nivel:", font=("Segoe UI", 8))
+        self.lbl_vu.pack(side="left", padx=(0, 6))
+        self.vu_bar = ttk.Progressbar(self.vu_frame, mode="determinate", maximum=100, style="VU.Horizontal.TProgressbar")
+        self.vu_bar.pack(side="left", fill="x", expand=True)
+
+        # Selectores de micrófono e idioma
+        self.ctrl_row = tk.Frame(self.root)
+        self.ctrl_row.pack(fill="x", padx=20, pady=4)
+
+        self.lbl_mic = tk.Label(self.ctrl_row, text="Mic:", font=("Segoe UI", 8))
+        self.lbl_mic.pack(side="left", padx=(0, 4))
+        self.cbo_mic = ttk.Combobox(self.ctrl_row, state="readonly", width=25, values=[n for _, n in self.microfonos])
+        mic_actual = self.cfg.get("mic_index")
+        idx_sel = next((i for i, (dev_id, _) in enumerate(self.microfonos) if dev_id == mic_actual), 0)
+        self.cbo_mic.current(idx_sel)
+        self.cbo_mic.bind("<<ComboboxSelected>>", self._al_cambiar_mic)
+        self.cbo_mic.pack(side="left", fill="x", expand=True)
+
+        self.lbl_lang = tk.Label(self.ctrl_row, text="Idioma:", font=("Segoe UI", 8))
+        self.lbl_lang.pack(side="left", padx=(10, 4))
+        codigos = list(IDIOMAS.keys())
+        self.cbo_lang = ttk.Combobox(self.ctrl_row, state="readonly", width=10, values=[IDIOMAS[k][0] for k in codigos])
+        lang_actual = self.cfg.get("idioma", "es")
+        self.cbo_lang.current(codigos.index(lang_actual) if lang_actual in codigos else 0)
+        self.cbo_lang.bind("<<ComboboxSelected>>", self._al_cambiar_idioma)
+        self.cbo_lang.pack(side="left")
+
+        # Pestañas de guía
+        self.nb = ttk.Notebook(self.root, style="Soul.TNotebook")
+        self.nb.pack(fill="both", expand=True, padx=20, pady=6)
 
         tabs = [
             (
                 "📺 Sitios y Búsqueda",
-                '• "Soul, todo lo de gran hermano"  (DGO + YouTube)\n'
-                '• "Soul, gran hermano"  /  "netflix"  /  "youtube"  /  "inicio"\n'
-                '• "Soul, busca en youtube / google / netflix <texto>"\n'
-                '• "Soul, pon lo último que vi en netflix"\n'
+                '• "Soul, todo lo de gran hermano"  /  "gran hermano"\n'
+                '• "Soul, netflix" / "youtube" / "disney" / "max" / "prime" / "flow"\n'
+                '• "Soul, busca en youtube / google / netflix / disney <texto>"\n'
+                '• "Soul, pon lo último que vi en netflix"  /  "primer perfil"\n'
                 '• "Soul, selecciona el primer video / serie / enlace"',
             ),
             (
                 "🎬 Video y Pestañas",
-                '• "Soul, pausa"  /  "play"  /  "pantalla completa"  /  "mute"\n'
-                '• "Soul, adelantá"  /  "retrocedé"  /  "siguiente episodio"\n'
+                '• "Soul, pausa" / "play" / "pantalla completa" / "mute"\n'
+                '• "Soul, adelantá" / "retrocedé" / "siguiente episodio"\n'
                 '• "sube / baja el volumen (un 20%)" (sin decir Soul)\n'
                 '• "scrolea para abajo / arriba"  →  "para" / "detente"\n'
-                '• "Soul, selecciona la primera pestaña"  /  "cierra la pestaña"',
+                '• "Soul, selecciona la primera pestaña" / "cierra la pestaña"',
             ),
             (
-                "⚙ PC y Sistema",
-                '• "Soul, subeme / bajame el volumen un 30% de mi pc"\n'
-                '• "Soul, apagá la compu en 30 minutos"\n'
-                '• "Soul, cancelá el apagado"\n'
-                '• "Soul, dormir"  /  "Soul, despertar"\n'
-                '• Editá comandos propios con el botón "📝 Comandos"',
+                "⚙ PC y Accesibilidad",
+                '• "Soul, escribí <lo que quieras>" (dicta en cualquier chat)\n'
+                '• "Soul, whatsapp"  /  "Soul, lupa"  /  "Soul, narrador"\n'
+                '• "Soul, apagá la compu en 30 minutos" / "cancelá el apagado"\n'
+                '• "Soul, dormir" / "despertar"  |  "📝 Comandos" para editar',
             ),
         ]
 
+        self.tab_frames: list[tuple[tk.Frame, tk.Label]] = []
         for titulo_tab, cuerpo in tabs:
-            frame = tk.Frame(nb, bg="#162032")
-            tk.Label(
-                frame,
-                text=cuerpo,
-                font=("Segoe UI", 9),
-                fg="#CBD5E1",
-                bg="#162032",
-                justify="left",
-                anchor="nw",
-            ).pack(fill="both", expand=True, padx=14, pady=12)
-            nb.add(frame, text=titulo_tab)
+            frame = tk.Frame(self.nb)
+            lbl = tk.Label(frame, text=cuerpo, justify="left", anchor="nw")
+            lbl.pack(fill="both", expand=True, padx=14, pady=10)
+            self.nb.add(frame, text=titulo_tab)
+            self.tab_frames.append((frame, lbl))
 
-        # Barra inferior de acciones
-        footer = tk.Frame(self.root, bg="#0B1120")
-        footer.pack(fill="x", padx=20, pady=(4, 14))
+        # Barra inferior de botones
+        self.footer = tk.Frame(self.root)
+        self.footer.pack(fill="x", padx=20, pady=(4, 4))
 
-        self.btn_pausa = tk.Button(
-            footer,
-            text="⏸  Pausar",
-            font=("Segoe UI", 9, "bold"),
-            fg="#F8FAFC",
-            bg="#1E293B",
-            activebackground="#334155",
-            activeforeground="#F8FAFC",
-            relief="flat",
-            cursor="hand2",
-            command=self._toggle_pausa,
-            state="disabled",
-            padx=14,
-            pady=6,
-        )
+        self.btn_pausa = tk.Button(self.footer, text="⏸ Pausar", relief="flat", cursor="hand2", command=self._toggle_pausa, state="disabled", padx=10, pady=5)
         self.btn_pausa.pack(side="left")
 
-        tk.Button(
-            footer,
-            text="📝 Comandos",
-            font=("Segoe UI", 9, "bold"),
-            fg="#CBD5E1",
-            bg="#1E293B",
-            activebackground="#334155",
-            activeforeground="#F8FAFC",
-            relief="flat",
-            cursor="hand2",
-            command=self._abrir_comandos_json,
-            padx=12,
-            pady=6,
-        ).pack(side="left", padx=(8, 0))
+        self.btn_comandos = tk.Button(self.footer, text="📝 Comandos", relief="flat", cursor="hand2", command=self._abrir_editor_comandos, padx=10, pady=5)
+        self.btn_comandos.pack(side="left", padx=6)
 
-        tk.Checkbutton(
-            footer,
+        self.btn_tray = tk.Button(self.footer, text="🗕 Bandeja", relief="flat", cursor="hand2", command=self._enviar_a_bandeja, padx=10, pady=5)
+        self.btn_tray.pack(side="left")
+
+        self.footer2 = tk.Frame(self.root)
+        self.footer2.pack(fill="x", padx=20, pady=(2, 12))
+
+        self.chk_tts = tk.Checkbutton(self.footer2, text="Voz (TTS)", variable=self.var_tts, command=self._guardar_prefs, cursor="hand2")
+        self.chk_tts.pack(side="left")
+
+        self.chk_grande = tk.Checkbutton(self.footer2, text="Alto contraste / Grande", variable=self.var_alto_contraste, command=self._toggle_accesibilidad, cursor="hand2")
+        self.chk_grande.pack(side="left", padx=10)
+
+        self.chk_auto = tk.Checkbutton(
+            self.footer2,
             text="Iniciar con Windows",
             variable=self.var_autostart,
-            command=lambda: configurar_autostart(self.var_autostart.get()),
-            font=("Segoe UI", 9),
-            fg="#94A3B8",
-            bg="#0B1120",
-            selectcolor="#162032",
-            activebackground="#0B1120",
-            activeforeground="#F8FAFC",
+            command=lambda: configurar_autostart(self.var_autostart.get(), Path(__file__)),
             cursor="hand2",
-        ).pack(side="right")
+        )
+        self.chk_auto.pack(side="right")
 
-    def _abrir_comandos_json(self) -> None:
-        if COMANDOS_FILE.exists() and sys.platform == "win32":
-            os.startfile(str(COMANDOS_FILE))
+    def _aplicar_tema(self) -> None:
+        ac = self.var_alto_contraste.get()
+        bg = "#000000" if ac else "#0B1120"
+        card = "#111111" if ac else "#162032"
+        btn_bg = "#222222" if ac else "#1E293B"
+        fg = "#FFFFFF" if ac else "#F8FAFC"
+        sub_fg = "#FACC15" if ac else "#CBD5E1"
+        border = "#FACC15" if ac else "#263449"
+        f_title = 21 if ac else 18
+        f_state = 14 if ac else 12
+        f_body = 11 if ac else 9
+
+        self.root.geometry("560x620" if ac else "500x575")
+        self.root.configure(bg=bg)
+
+        for w in (self.header, self.titulos_box, self.ctrl_row, self.footer, self.footer2):
+            w.configure(bg=bg)
+        if self.lbl_logo:
+            self.lbl_logo.configure(bg=bg)
+        self.lbl_titulo.configure(bg=bg, fg=fg, font=("Segoe UI", f_title, "bold"))
+        self.lbl_subtitulo.configure(bg=bg, fg=sub_fg, font=("Segoe UI", f_body))
+        self.pill.configure(bg=card, font=("Segoe UI", 9 if ac else 8, "bold"))
+
+        self.card.configure(bg=card, highlightbackground=border)
+        self.vu_frame.configure(bg=card)
+        self.lbl_estado.configure(bg=card, font=("Segoe UI", f_state, "bold"))
+        self.lbl_detalle.configure(bg=card, fg=sub_fg, font=("Segoe UI", f_body))
+        self.lbl_vu.configure(bg=card, fg=sub_fg)
+        self.lbl_mic.configure(bg=bg, fg=sub_fg)
+        self.lbl_lang.configure(bg=bg, fg=sub_fg)
+
+        self.style.configure("Soul.Horizontal.TProgressbar", troughcolor=bg, background="#38BDF8", thickness=8)
+        self.style.configure("VU.Horizontal.TProgressbar", troughcolor=bg, background="#22C55E", thickness=6)
+        self.style.configure("Soul.TNotebook", background=card, borderwidth=0)
+        self.style.configure("Soul.TNotebook.Tab", background=btn_bg, foreground=sub_fg, padding=(10, 5), font=("Segoe UI", f_body, "bold"))
+        self.style.map("Soul.TNotebook.Tab", background=[("selected", "#0284C7")], foreground=[("selected", "#FFFFFF")])
+
+        for frame, lbl in self.tab_frames:
+            frame.configure(bg=card)
+            lbl.configure(bg=card, fg=fg, font=("Segoe UI", f_body))
+
+        for btn in (self.btn_pausa, self.btn_comandos, self.btn_tray):
+            btn.configure(bg=btn_bg, fg=fg, activebackground="#334155", activeforeground=fg, font=("Segoe UI", f_body, "bold"))
+        for chk in (self.chk_tts, self.chk_grande, self.chk_auto):
+            chk.configure(bg=bg, fg=sub_fg, selectcolor=card, activebackground=bg, activeforeground=fg, font=("Segoe UI", 9 if ac else 8))
+
+    def _toggle_accesibilidad(self) -> None:
+        self._aplicar_tema()
+        self._guardar_prefs()
+
+    def _guardar_prefs(self) -> None:
+        self.cfg["tts"] = self.var_tts.get()
+        self.cfg["alto_contraste"] = self.var_alto_contraste.get()
+        guardar_config(CONFIG_FILE, self.cfg)
+
+    def _al_cambiar_mic(self, _evt=None) -> None:
+        idx = self.cbo_mic.current()
+        if 0 <= idx < len(self.microfonos):
+            self.cfg["mic_index"] = self.microfonos[idx][0]
+            guardar_config(CONFIG_FILE, self.cfg)
+            self.reiniciar_audio.set()
+            self._set_estado("🎤 Cambiando micrófono...", self.microfonos[idx][1], "#38BDF8")
+
+    def _al_cambiar_idioma(self, _evt=None) -> None:
+        codigos = list(IDIOMAS.keys())
+        idx = self.cbo_lang.current()
+        if 0 <= idx < len(codigos):
+            self.cfg["idioma"] = codigos[idx]
+            guardar_config(CONFIG_FILE, self.cfg)
+            self.recargar_modelo.set()
+            self._set_estado("🌐 Cambiando idioma...", IDIOMAS[codigos[idx]][0], "#38BDF8")
+
+    def _abrir_editor_comandos(self) -> None:
+        def al_guardar():
+            self.comandos, self.gramatica = compilar_comandos(COMANDOS_FILE, GRAMATICA_BASE)
+            self.recargar_modelo.set()
+            self._set_estado("✅ Comandos actualizados", "", "#4ADE80")
+            self.root.after(1500, self._estado_reposo)
+
+        EditorComandosDialog(self.root, COMANDOS_FILE, al_guardar)
+
+    def _worker_tts(self) -> None:
+        engine = None
+        while not self.cerrando:
+            try:
+                frase = self.tts_q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            if not self.var_tts.get() or pyttsx3 is None:
+                continue
+            try:
+                if engine is None:
+                    engine = pyttsx3.init()
+                    engine.setProperty("rate", 185)
+                engine.say(frase)
+                engine.runAndWait()
+            except Exception:
+                engine = None
+
+    def _hablar(self, frase: str) -> None:
+        if self.var_tts.get() and pyttsx3 is not None and self.tts_q.qsize() < 2:
+            self.tts_q.put(frase)
+
+    def _enviar_a_bandeja(self) -> None:
+        if pystray is None or Image is None or not (RES_DIR / "soul.png").exists():
+            self.root.iconify()
+            return
+        self.root.withdraw()
+        if self._tray_icon is not None:
+            return
+        img = Image.open(RES_DIR / "soul.png")
+        menu = pystray.Menu(
+            pystray.MenuItem("Mostrar Soul Voz", lambda: self._ui(self._restaurar_desde_bandeja), default=True),
+            pystray.MenuItem("Pausar / Reanudar", lambda: self._ui(self._toggle_pausa)),
+            pystray.MenuItem("Salir", lambda: self._ui(self._al_cerrar)),
+        )
+        self._tray_icon = pystray.Icon("SoulVoz", img, "Soul Voz", menu)
+        threading.Thread(target=self._tray_icon.run, daemon=True).start()
+
+    def _restaurar_desde_bandeja(self) -> None:
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.stop()
+            except Exception:
+                pass
+            self._tray_icon = None
+        self.root.deiconify()
+        self.root.lift()
 
     def _iniciar_puente_http(self) -> None:
         app = self
@@ -659,10 +610,10 @@ class SoulVozApp:
     def _toggle_pausa(self) -> None:
         self.pausado = not self.pausado
         if self.pausado:
-            self.btn_pausa.config(text="▶  Reanudar", bg="#0284C7")
+            self.btn_pausa.config(text="▶ Reanudar", bg="#0284C7")
             self._set_estado("⏸ Pausado", "Tocá Reanudar para volver a escuchar", "#FBBF24", "● PAUSADO")
         else:
-            self.btn_pausa.config(text="⏸  Pausar", bg="#1E293B")
+            self.btn_pausa.config(text="⏸ Pausar", bg="#222222" if self.var_alto_contraste.get() else "#1E293B")
             self._estado_reposo()
 
     def _estado_reposo(self) -> None:
@@ -674,21 +625,25 @@ class SoulVozApp:
             self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente (también desde lejos)", "#4ADE80", "● LISTO")
 
     def _asegurar_modelo(self) -> Model:
-        model_dir = ruta_modelo()
+        lang = self.cfg.get("idioma", "es")
+        _, model_name = IDIOMAS.get(lang, IDIOMAS["es"])
+        model_dir = ruta_modelo(model_name)
         if model_dir.exists():
             self._ui(lambda: self.barra.pack_forget())
             self._set_estado("💿 Cargando modelo desde disco...", "En HDD viejo puede tardar unos segundos", "#38BDF8", "● CARGANDO")
             return Model(str(model_dir))
 
-        zip_path = model_dir.parent / f"{MODEL_NAME}.zip"
-        self._set_estado("⬇ Descargando modelo de voz...", "Solo se hace la primera vez (~40 MB)", "#38BDF8", "● DESCARGANDO")
+        model_url = f"https://alphacephei.com/vosk/models/{model_name}.zip"
+        zip_path = model_dir.parent / f"{model_name}.zip"
+        self._ui(lambda: self.barra.pack(fill="x", padx=14, pady=(0, 6)))
+        self._set_estado("⬇ Descargando modelo de voz...", f"{model_name} (~40 MB)", "#38BDF8", "● DESCARGANDO")
 
         def progreso(bloques, tam_bloque, total):
             if total > 0:
                 pct = min(100, int(bloques * tam_bloque * 100 / total))
                 self._ui(lambda p=pct: (self.barra.config(value=p), self.lbl_detalle.config(text=f"Descargando... {p}%")))
 
-        urllib.request.urlretrieve(MODEL_URL, zip_path, reporthook=progreso)
+        urllib.request.urlretrieve(model_url, zip_path, reporthook=progreso)
         self._set_estado("📦 Instalando modelo...", "Descomprimiendo archivos...", "#38BDF8", "● INSTALANDO")
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(model_dir.parent)
@@ -698,6 +653,11 @@ class SoulVozApp:
 
     def _amplificar_lejos(self, data: bytes) -> bytes:
         rms = audioop.rms(data, 2)
+        nivel = min(100, int(rms / 35))
+        if abs(nivel - self._nivel_vu) >= 4:
+            self._nivel_vu = nivel
+            self._ui(lambda n=nivel: self.vu_bar.config(value=n))
+
         if rms > 45:
             objetivo = 6500.0
             deseada = min(14.0, max(1.0, objetivo / rms))
@@ -716,31 +676,37 @@ class SoulVozApp:
         ]
         if not faltantes:
             self._set_estado("✅ Ya está abierto", cmd["nombre"], "#4ADE80")
+            self._hablar(f"{cmd['nombre']} ya está abierto")
         else:
             self._set_estado(f"🚀 Abriendo {cmd['nombre']}...", f"{len(faltantes)} pestaña(s)", "#38BDF8")
+            self._hablar(f"Abriendo {cmd['nombre']}")
             for url in faltantes:
                 abrir_en_chrome(url)
         self.root.after(2500, self._estado_reposo)
 
     def _buscar(self, plataforma: str, consulta: str) -> None:
         q = urllib.parse.quote_plus(consulta)
+        urls = {
+            "youtube": f"https://www.youtube.com/results?search_query={q}",
+            "netflix": f"https://www.netflix.com/search?q={q}",
+            "google": f"https://www.google.com/search?q={q}",
+            "disney": f"https://www.disneyplus.com/search?q={q}",
+            "max": f"https://play.max.com/search?q={q}",
+            "prime": f"https://www.primevideo.com/search/ref=atv_nb_sr?phrase={q}",
+            "flow": f"https://portal.app.flow.com.ar/buscar?q={q}",
+            "twitch": f"https://www.twitch.tv/search?term={q}",
+        }
         if plataforma == "youtube":
             self.ultima_busqueda_yt = consulta
-            url = f"https://www.youtube.com/results?search_query={q}"
-            self._set_estado("🔍 Buscando en YouTube...", consulta, "#38BDF8")
-        elif plataforma == "netflix":
-            url = f"https://www.netflix.com/search?q={q}"
-            self._set_estado("🔍 Buscando en Netflix...", consulta, "#38BDF8")
-        else:
-            url = f"https://www.google.com/search?q={q}"
-            self._set_estado("🔍 Buscando en Google...", consulta, "#38BDF8")
-        abrir_en_chrome(url)
+        self._set_estado(f"🔍 Buscando en {plataforma.title()}...", consulta, "#38BDF8")
+        self._hablar(f"Buscando {consulta} en {plataforma}")
+        abrir_en_chrome(urls.get(plataforma, urls["google"]))
         self.root.after(2500, self._estado_reposo)
 
     def _ultimo_netflix(self) -> None:
         self._set_estado("▶ Abriendo lo último que viste...", "Netflix — Seguir viendo", "#38BDF8")
-        en_netflix = any("netflix" in t for t in titulos_ventanas_abiertas())
-        if en_netflix:
+        self._hablar("Abriendo lo último que viste en Netflix")
+        if any("netflix" in t for t in titulos_ventanas_abiertas()):
             with self.accion_lock:
                 self.accion_pendiente = {"accion": "netflix_ultimo"}
         else:
@@ -800,6 +766,18 @@ class SoulVozApp:
         self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
         return True
 
+    def _procesar_dictado(self, texto: str, es_final: bool) -> bool:
+        t = texto.strip()
+        if not t:
+            return False
+        if not es_final:
+            self._set_estado("✍ Dictando...", t, "#FACC15")
+            return False
+        self.dictado_pendiente = 0.0
+        self._set_estado("✍ Texto escrito", t, "#4ADE80")
+        self._ui(lambda s=t: (pegar_texto(self.root, s + " "), self.root.after(1500, self._estado_reposo)))
+        return True
+
     def _extraer_busqueda(self, orden: str) -> tuple[str, str] | None:
         bm1 = BUSCAR_EN_RE.search(orden)
         bm2 = BUSCAR_X_EN_RE.search(orden)
@@ -845,6 +823,7 @@ class SoulVozApp:
         if "despertar" in orden:
             self.armado_hasta = 0.0
             self.dormido = False
+            self._hablar("Despierto")
             self._estado_reposo()
             return True
 
@@ -854,30 +833,10 @@ class SoulVozApp:
         if "dormir" in orden or "silencio" in orden:
             self.armado_hasta = 0.0
             self.dormido = True
+            self._hablar("Me duermo")
             self._estado_reposo()
             return True
 
-        # Apagado programado de Windows
-        if CANCELAR_APAGADO_RE.search(orden):
-            self.armado_hasta = 0.0
-            subprocess.Popen(["shutdown", "/a"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self._set_estado("✅ Apagado cancelado", "", "#4ADE80")
-            self._ui(lambda: self.root.after(2000, self._estado_reposo))
-            return True
-
-        if APAGAR_RE.search(orden):
-            if not es_final:
-                return False
-            self.armado_hasta = 0.0
-            minutos = texto_a_numero(orden) or 30
-            if "hora" in orden and minutos <= 5:
-                minutos *= 60
-            subprocess.Popen(["shutdown", "/s", "/t", str(minutos * 60)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self._set_estado(f"⏻ Apagado en {minutos} min", 'Decí "Soul, cancelá el apagado" para anular', "#FBBF24")
-            self._ui(lambda: self.root.after(3000, self._estado_reposo))
-            return True
-
-        # Detener o iniciar scroll continuo lento (funciona con o sin "Soul")
         if PARAR_SCROLL_RE.search(orden):
             if not self.scrolleando and sin_wake and not es_final:
                 return False
@@ -905,7 +864,42 @@ class SoulVozApp:
             self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_start", "dir": -1}))
             return True
 
-        # Control de volumen (antes que scroll baja/subí)
+        if CANCELAR_APAGADO_RE.search(orden):
+            self.armado_hasta = 0.0
+            subprocess.Popen(["shutdown", "/a"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._set_estado("✅ Apagado cancelado", "", "#4ADE80")
+            self._hablar("Apagado cancelado")
+            self._ui(lambda: self.root.after(2000, self._estado_reposo))
+            return True
+
+        if APAGAR_RE.search(orden):
+            if not es_final:
+                return False
+            self.armado_hasta = 0.0
+            minutos = texto_a_numero(orden) or 30
+            if "hora" in orden and minutos <= 5:
+                minutos *= 60
+            subprocess.Popen(["shutdown", "/s", "/t", str(minutos * 60)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._set_estado(f"⏻ Apagado en {minutos} min", 'Decí "Soul, cancelá el apagado" para anular', "#FBBF24")
+            self._hablar(f"Apagando en {minutos} minutos")
+            self._ui(lambda: self.root.after(3000, self._estado_reposo))
+            return True
+
+        if LUPA_RE.search(orden):
+            self.armado_hasta = 0.0
+            abrir_lupa_windows()
+            self._set_estado("🔎 Abriendo Lupa de Windows", "", "#4ADE80")
+            self._hablar("Abriendo lupa")
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            return True
+
+        if NARRADOR_RE.search(orden):
+            self.armado_hasta = 0.0
+            alternar_narrador_windows()
+            self._set_estado("🗣 Narrador de Windows", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            return True
+
         es_subir = bool(VOL_SUBIR_RE.search(orden))
         es_bajar = bool(VOL_BAJAR_RE.search(orden))
         if es_subir or es_bajar:
@@ -929,23 +923,22 @@ class SoulVozApp:
                 self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=True))
             return True
 
-        # Controles de reproductor
         if MUTE_RE.search(orden):
             self.armado_hasta = 0.0
             self._set_estado("🔇 Silencio / Sonido", "", "#4ADE80")
-            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "mute"}, lambda: _pulsar_tecla(0xAD)))
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "mute"}, lambda: pulsar_tecla(0xAD)))
             return True
 
         if PAUSA_PLAY_RE.search(orden):
             self.armado_hasta = 0.0
             self._set_estado("⏯ Pausa / Play", "", "#4ADE80")
-            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "play_pause"}, lambda: _pulsar_tecla(0xB3)))
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "play_pause"}, lambda: pulsar_tecla(0xB3)))
             return True
 
         if PANTALLA_COMPLETA_RE.search(orden):
             self.armado_hasta = 0.0
-            if _enfocar_navegador_visible():
-                _pulsar_tecla(0x46)  # F
+            if enfocar_navegador_visible():
+                pulsar_tecla(0x46)
                 self._set_estado("⛶ Pantalla completa", "", "#4ADE80")
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
@@ -955,7 +948,7 @@ class SoulVozApp:
             self._set_estado("⏩ Adelantando 10s", "", "#4ADE80")
             self._ui(lambda: self._enviar_puente_con_fallback(
                 {"accion": "seek", "delta": 10},
-                lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x27)),
+                lambda: (enfocar_navegador_visible() and pulsar_tecla(0x27)),
             ))
             return True
 
@@ -964,7 +957,7 @@ class SoulVozApp:
             self._set_estado("⏪ Retrocediendo 10s", "", "#4ADE80")
             self._ui(lambda: self._enviar_puente_con_fallback(
                 {"accion": "seek", "delta": -10},
-                lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x25)),
+                lambda: (enfocar_navegador_visible() and pulsar_tecla(0x25)),
             ))
             return True
 
@@ -976,21 +969,19 @@ class SoulVozApp:
 
         if ATRAS_RE.search(orden):
             self.armado_hasta = 0.0
-            if _enfocar_navegador_visible():
-                _enviar_combo(0x12, 0x25)  # Alt + Left
+            if enfocar_navegador_visible():
+                enviar_combo(0x12, 0x25)
                 self._set_estado("⬅ Volviendo atrás", "", "#4ADE80")
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
 
-        # Cerrar o cambiar pestañas
         cm = CERRAR_PESTANA_RE.search(orden)
         if cm:
             val = cm.group(1)
             idx = (int(val) if val.isdigit() else ORDINALES_PESTANA.get(val, 1)) if val else None
             self.armado_hasta = 0.0
             if cerrar_pestana_navegador(idx):
-                msg = f"✖ Cerrando pestaña {idx}" if idx else "✖ Cerrando pestaña actual"
-                self._set_estado(msg, "", "#4ADE80")
+                self._set_estado(f"✖ Cerrando pestaña {idx}" if idx else "✖ Cerrando pestaña actual", "", "#4ADE80")
             else:
                 self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
@@ -1020,19 +1011,33 @@ class SoulVozApp:
             if orden_lib:
                 orden = orden_lib
 
+        # Dictado de texto libre
+        dm = ESCRIBI_RE.search(orden)
+        if dm:
+            if not es_final:
+                self._set_estado("✍ Escuchando dictado...", "...", "#FACC15")
+                return False
+            texto_dictado = (dm.group(1) or "").strip()
+            self.armado_hasta = 0.0
+            if not texto_dictado or "[unk]" in texto_dictado:
+                self.dictado_pendiente = time.monotonic() + 8.0
+                self._set_estado("✍ Decime qué querés escribir...", "", "#FACC15")
+                return True
+            self._set_estado("✍ Texto escrito", texto_dictado, "#4ADE80")
+            self._ui(lambda s=texto_dictado: (pegar_texto(self.root, s + " "), self.root.after(1500, self._estado_reposo)))
+            return True
+
         busq = self._extraer_busqueda(orden)
         if busq:
             plataforma, consulta = busq
             if not es_final:
                 self._set_estado(f"🔍 Buscando en {plataforma.title()}...", "...", "#FACC15")
                 return False
-
             self.armado_hasta = 0.0
             if not consulta or "[unk]" in consulta:
                 self.busqueda_pendiente = (plataforma, time.monotonic() + 8.0)
                 self._set_estado(f"🔍 ¿Qué busco en {plataforma.title()}?", "Decilo ahora...", "#FACC15")
                 return True
-
             self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
             return True
 
@@ -1067,7 +1072,7 @@ class SoulVozApp:
                 self._set_estado("⬇ Bajando página", "", "#4ADE80")
                 self._ui(lambda: self._enviar_puente_con_fallback(
                     {"accion": "scroll", "delta": 500},
-                    lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x22)),
+                    lambda: (enfocar_navegador_visible() and pulsar_tecla(0x22)),
                 ))
                 return True
 
@@ -1076,7 +1081,7 @@ class SoulVozApp:
                 self._set_estado("⬆ Subiendo página", "", "#4ADE80")
                 self._ui(lambda: self._enviar_puente_con_fallback(
                     {"accion": "scroll", "delta": -500},
-                    lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x21)),
+                    lambda: (enfocar_navegador_visible() and pulsar_tecla(0x21)),
                 ))
                 return True
 
@@ -1086,89 +1091,120 @@ class SoulVozApp:
         return False
 
     def _iniciar_motor(self) -> None:
-        try:
-            model = self._asegurar_modelo()
-            self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8", "● CARGANDO")
-            rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(self.gramatica, ensure_ascii=False))
-            rec_cmd.SetWords(False)
-            rec_libre = None
-            buffer_frase: deque[bytes] = deque(maxlen=24)
+        while not self.cerrando:
+            try:
+                self.recargar_modelo.clear()
+                self.reiniciar_audio.clear()
+                model = self._asegurar_modelo()
+                self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8", "● CARGANDO")
 
-            def decodificar_buffer_libre() -> str:
-                nonlocal rec_libre
-                if not buffer_frase:
-                    return ""
-                if rec_libre is None:
-                    rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
-                    rec_libre.SetWords(False)
-                rec_libre.Reset()
-                rec_libre.AcceptWaveform(b"".join(buffer_frase))
-                return json.loads(rec_libre.FinalResult()).get("text", "").strip().lower()
+                use_grammar = self.cfg.get("idioma", "es") == "es"
+                rec_cmd = (
+                    KaldiRecognizer(model, SAMPLE_RATE, json.dumps(self.gramatica, ensure_ascii=False))
+                    if use_grammar
+                    else KaldiRecognizer(model, SAMPLE_RATE)
+                )
+                rec_cmd.SetWords(False)
+                rec_libre = None
+                buffer_frase: deque[bytes] = deque(maxlen=24)
 
-            def audio_callback(indata, _frames, _time_info, _status):
-                if not self.pausado and not self.cerrando:
-                    self.audio_q.put(bytes(indata))
+                def decodificar_buffer_libre() -> str:
+                    nonlocal rec_libre
+                    if not buffer_frase:
+                        return ""
+                    if rec_libre is None:
+                        rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
+                        rec_libre.SetWords(False)
+                    rec_libre.Reset()
+                    rec_libre.AcceptWaveform(b"".join(buffer_frase))
+                    return json.loads(rec_libre.FinalResult()).get("text", "").strip().lower()
 
-            with sd.RawInputStream(
-                samplerate=SAMPLE_RATE,
-                blocksize=BLOCK_SIZE,
-                dtype="int16",
-                channels=1,
-                callback=audio_callback,
-            ):
-                self._ui(lambda: self.btn_pausa.config(state="normal"))
-                self._estado_reposo()
+                def audio_callback(indata, _frames, _time_info, _status):
+                    if not self.pausado and not self.cerrando:
+                        self.audio_q.put(bytes(indata))
 
-                while not self.cerrando:
-                    try:
-                        data = self.audio_q.get(timeout=0.3)
-                    except queue.Empty:
-                        if self.busqueda_pendiente and time.monotonic() > self.busqueda_pendiente[1]:
-                            self.busqueda_pendiente = None
-                            if rec_libre:
-                                rec_libre.Reset()
-                            self._estado_reposo()
-                        continue
+                mic_dev = self.cfg.get("mic_index")
+                with sd.RawInputStream(
+                    device=mic_dev,
+                    samplerate=SAMPLE_RATE,
+                    blocksize=BLOCK_SIZE,
+                    dtype="int16",
+                    channels=1,
+                    callback=audio_callback,
+                ):
+                    self._ui(lambda: self.btn_pausa.config(state="normal"))
+                    self._estado_reposo()
+                    self._hablar("Listo")
 
-                    data = self._amplificar_lejos(data)
-
-                    if self.busqueda_pendiente:
-                        if time.monotonic() > self.busqueda_pendiente[1]:
-                            self.busqueda_pendiente = None
-                            if rec_libre:
-                                rec_libre.Reset()
-                            self._estado_reposo()
+                    while not self.cerrando and not self.reiniciar_audio.is_set() and not self.recargar_modelo.is_set():
+                        try:
+                            data = self.audio_q.get(timeout=0.3)
+                        except queue.Empty:
+                            now = time.monotonic()
+                            if self.busqueda_pendiente and now > self.busqueda_pendiente[1]:
+                                self.busqueda_pendiente = None
+                                if rec_libre:
+                                    rec_libre.Reset()
+                                self._estado_reposo()
+                            if self.dictado_pendiente and now > self.dictado_pendiente:
+                                self.dictado_pendiente = 0.0
+                                if rec_libre:
+                                    rec_libre.Reset()
+                                self._estado_reposo()
                             continue
-                        if rec_libre is None:
-                            rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
-                            rec_libre.SetWords(False)
-                        if rec_libre.AcceptWaveform(data):
-                            res = json.loads(rec_libre.Result())
-                            if self._procesar_busqueda_libre(res.get("text", ""), es_final=True):
+
+                        data = self._amplificar_lejos(data)
+
+                        if self.busqueda_pendiente or self.dictado_pendiente:
+                            if rec_libre is None:
+                                rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
+                                rec_libre.SetWords(False)
+                            if rec_libre.AcceptWaveform(data):
+                                res = json.loads(rec_libre.Result())
+                                txt = res.get("text", "")
+                                ok = (
+                                    self._procesar_busqueda_libre(txt, True)
+                                    if self.busqueda_pendiente
+                                    else self._procesar_dictado(txt, True)
+                                )
+                                if ok:
+                                    rec_cmd.Reset()
+                                    buffer_frase.clear()
+                            else:
+                                parcial = json.loads(rec_libre.PartialResult()).get("partial", "")
+                                if parcial:
+                                    if self.busqueda_pendiente:
+                                        self._procesar_busqueda_libre(parcial, False)
+                                    else:
+                                        self._procesar_dictado(parcial, False)
+                            continue
+
+                        buffer_frase.append(data)
+                        if rec_cmd.AcceptWaveform(data):
+                            res = json.loads(rec_cmd.Result())
+                            self._procesar(res.get("text", ""), es_final=True, recodificar_libre=decodificar_buffer_libre)
+                            buffer_frase.clear()
+                        elif not self.dormido:
+                            parcial = json.loads(rec_cmd.PartialResult()).get("partial", "")
+                            if parcial and self._procesar(parcial, es_final=False):
                                 rec_cmd.Reset()
                                 buffer_frase.clear()
-                        else:
-                            parcial = json.loads(rec_libre.PartialResult()).get("partial", "")
-                            if parcial:
-                                self._procesar_busqueda_libre(parcial, es_final=False)
-                        continue
 
-                    buffer_frase.append(data)
-                    if rec_cmd.AcceptWaveform(data):
-                        res = json.loads(rec_cmd.Result())
-                        self._procesar(res.get("text", ""), es_final=True, recodificar_libre=decodificar_buffer_libre)
-                        buffer_frase.clear()
-                    elif not self.dormido:
-                        parcial = json.loads(rec_cmd.PartialResult()).get("partial", "")
-                        if parcial and self._procesar(parcial, es_final=False):
-                            rec_cmd.Reset()
-                            buffer_frase.clear()
-        except Exception as exc:
-            self._ui(lambda: self.barra.pack_forget())
-            self._set_estado("❌ Error al iniciar", str(exc), "#F87171", "● ERROR")
+                if not self.recargar_modelo.is_set() and self.reiniciar_audio.is_set():
+                    # Si solo cambió el micrófono, re-entramos sin recargar el modelo desde disco
+                    continue
+            except Exception as exc:
+                self._ui(lambda: self.barra.pack_forget())
+                self._set_estado("❌ Error al iniciar", str(exc), "#F87171", "● ERROR")
+                time.sleep(2)
 
     def _al_cerrar(self) -> None:
         self.cerrando = True
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.stop()
+            except Exception:
+                pass
         self.root.destroy()
 
 

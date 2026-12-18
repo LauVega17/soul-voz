@@ -1,14 +1,19 @@
 // ==UserScript==
 // @name         Soul Voz - Puente Navegador
 // @namespace    https://tampermonkey.net/
-// @version      1.3
-// @description  Control de video, reproducción, scroll y selección en la pestaña activa para Soul Voz
+// @version      2.0
+// @description  Control de video, reproducción, scroll continuo y selección en la pestaña activa para Soul Voz
 // @author       Lau
 // @match        https://www.youtube.com/*
 // @match        https://www.google.com/*
 // @match        https://www.google.com.ar/*
 // @match        https://www.netflix.com/*
 // @match        https://www.directvgo.com/*
+// @match        https://www.disneyplus.com/*
+// @match        https://play.max.com/*
+// @match        https://www.primevideo.com/*
+// @match        https://portal.app.flow.com.ar/*
+// @match        https://www.twitch.tv/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
 // @run-at       document-idle
@@ -44,10 +49,11 @@
 
   const ejecutar = data => {
     const accion = data.accion;
+    const host = location.hostname;
     const v = document.querySelector('video');
 
     if (accion === 'primer_video') {
-      if (location.hostname.includes('youtube.com')) {
+      if (host.includes('youtube.com')) {
         clickConEspera([
           'ytd-video-renderer a#video-title',
           'ytd-video-renderer a#thumbnail',
@@ -55,17 +61,33 @@
           'ytd-rich-item-renderer a[href*="/watch?v="]',
           '#contents a[href*="/watch?v="]',
         ], 8);
-      } else if (location.hostname.includes('netflix.com')) {
+      } else if (host.includes('netflix.com')) {
         clickConEspera(['[data-uia="search-page"] .title-card a', '.galleryContent .title-card a', '.title-card a'], 8);
+      } else if (host.includes('disneyplus.com')) {
+        clickConEspera(['[data-testid="search-results"] a', 'a[href*="/video/"]', 'a[href*="/browse/"]'], 8);
+      } else if (host.includes('max.com')) {
+        clickConEspera(['[data-testid*="tile"] a', 'a[href*="/video/"]'], 8);
+      } else if (host.includes('primevideo.com')) {
+        clickConEspera(['[data-testid="card"] a', 'a[href*="/detail/"]'], 8);
+      } else if (host.includes('twitch.tv')) {
+        clickConEspera(['a[data-a-target="preview-card-image-link"]', 'article a[href^="/"]'], 8);
+      } else if (host.includes('flow.com.ar')) {
+        clickConEspera(['a[href*="/player"]', '.slick-slide a', 'article a'], 8);
       }
-    } else if (accion === 'primer_enlace' && location.hostname.includes('google.')) {
+    } else if (accion === 'primer_enlace' && host.includes('google.')) {
       clickConEspera(['#search a:has(h3)', '#rso a:has(h3)'], 5);
-    } else if (accion === 'netflix_ultimo' && location.hostname.includes('netflix.com')) {
+    } else if (accion === 'netflix_ultimo' && host.includes('netflix.com')) {
       clickConEspera([
         '[data-list-context="continueWatching"] .title-card a',
         '[data-list-context="continueWatching"] a.slider-refocus',
         '[data-uia="continue-watching"] a',
       ], 20);
+    } else if (accion === 'perfil_netflix' && host.includes('netflix.com')) {
+      const perfiles = document.querySelectorAll(
+        '.choose-profile .profile a.profile-link, .profile-gate-container .profile a, [data-uia="profile-button"]'
+      );
+      const el = perfiles[(data.indice || 1) - 1];
+      if (el) el.click();
     } else if (accion === 'vol_video' && v) {
       v.muted = false;
       v.volume = Math.max(0, Math.min(1, v.volume + (data.delta || 0)));
@@ -77,14 +99,16 @@
     } else if (accion === 'seek' && v) {
       v.currentTime = Math.max(0, v.currentTime + (data.delta || 0));
     } else if (accion === 'siguiente') {
-      if (location.hostname.includes('youtube.com')) {
+      if (host.includes('youtube.com')) {
         clickConEspera(['.ytp-next-button'], 3);
-      } else if (location.hostname.includes('netflix.com')) {
+      } else if (host.includes('netflix.com')) {
         clickConEspera([
           '[data-uia="next-episode-seamless-button"]',
           '[data-uia="control-next"]',
           'button[aria-label*="Siguiente"]',
         ], 5);
+      } else if (host.includes('disneyplus.com') || host.includes('max.com') || host.includes('primevideo.com')) {
+        clickConEspera(['button[aria-label*="Siguiente"]', 'button[aria-label*="Next"]', '[data-testid*="next"]'], 5);
       }
     } else if (accion === 'scroll') {
       window.scrollBy({ top: data.delta || 500, behavior: 'smooth' });
@@ -100,12 +124,6 @@
       }, 25);
     } else if (accion === 'scroll_stop') {
       detenerScroll();
-    } else if (accion === 'perfil_netflix' && location.hostname.includes('netflix.com')) {
-      const perfiles = document.querySelectorAll(
-        '.choose-profile .profile a.profile-link, .profile-gate-container .profile a, [data-uia="profile-button"]'
-      );
-      const el = perfiles[(data.indice || 1) - 1];
-      if (el) el.click();
     }
   };
 

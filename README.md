@@ -16,12 +16,13 @@
 
 ## ✨ Características principales
 
-- **100% Offline y privado:** Reconocimiento de voz local con [Vosk](https://alphacephei.com/vosk/) (`vosk-model-small-es-0.42`, ~40 MB) sin depender de la nube.
+- **100% Offline y privado:** Reconocimiento de voz local con [Vosk](https://alphacephei.com/vosk/) (`Español`, `English`, `Português` seleccionables desde la UI, ~40 MB) y confirmación por voz offline (**TTS**).
 - **Optimizado para hardware modesto:** Probado y ajustado para procesadores dual-core antiguos (como **AMD Athlon II X2 245**) y discos mecánicos (**HDD**), usando gramática cerrada de bajo consumo y un solo hilo de inferencia (`OMP_NUM_THREADS=1`).
-- **Detección desde lejos (AGC):** Amplificación automática en tiempo real para captar comandos hablados a distancia.
-- **Listo para usar sin instalar Python:** Compilable en un paquete portable (`SoulVoz.exe`) que descarga automáticamente el modelo de voz la primera vez con barra de progreso.
-- **Comandos editables (`comandos.json`):** Agregá o modificá sitios y accesos directos sin tocar el código ni recompilar.
-- **Puente opcional con Chrome (Tampermonkey):** Permite interactuar directamente con reproductores, perfiles y resultados dentro de las páginas web.
+- **Accesibilidad real:** Modo **Alto Contraste / Letras Grandes**, barra de nivel de micrófono en vivo, selector de micrófono, dictado de texto (`"Soul, escribí ..."`), Lupa y Narrador de Windows.
+- **Minimizable a la bandeja (System Tray):** Queda en segundo plano junto al reloj de Windows sin ocupar lugar en la barra de tareas.
+- **Editor visual de comandos:** Agregá o eliminá sitios y frases desde la propia ventana (guarda en `comandos.json` y recarga en vivo).
+- **Listo para usar sin instalar Python:** Compilable en paquete portable (`SoulVoz.zip`) o instalador clásico (`SoulVoz-Setup.exe` con Inno Setup).
+- **Puente opcional con Chrome (Tampermonkey):** Controla YouTube, Netflix, DIRECTV GO, Disney+, Max, Prime Video, Flow, Twitch y Google.
 
 ---
 
@@ -61,9 +62,11 @@
 | `"Soul, selecciona la primera / segunda / ... / última pestaña"` | Cambia a esa pestaña en el navegador visible en pantalla |
 | `"Soul, cierra la pestaña"` / `"cierra la primera pestaña"` | Cierra la pestaña actual o la indicada |
 
-### ⚙️ PC y Sistema
+### ⚙️ PC, Dictado y Accesibilidad
 | Comando | Acción |
 | :--- | :--- |
+| `"Soul, escribí <texto>"` | Dicta y pega texto en cualquier chat o formulario |
+| `"Soul, whatsapp"` / `"lupa"` / `"narrador"` | Abre WhatsApp Web, Lupa o Narrador de Windows |
 | `"sube / baja el volumen [un X por ciento]"` *(sin decir Soul)* | Ajusta el volumen del video activo (o de Windows si no hay puente) |
 | `"sube / baja el volumen [un X por ciento] de mi pc"` | Ajusta directamente el volumen maestro de Windows |
 | `"Soul, apagá la compu en X minutos"` / `"cancelá el apagado"` | Programa o anula el apagado automático de Windows |

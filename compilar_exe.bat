@@ -22,6 +22,13 @@ echo.
 echo Comprimiendo dist\SoulVoz.zip para GitHub Releases...
 ".venv\Scripts\python.exe" -c "import shutil; shutil.make_archive('dist/SoulVoz', 'zip', 'dist', 'SoulVoz')"
 
+if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" (
+    echo Generando instalador clasico dist\SoulVoz-Setup.exe...
+    "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" installer.iss
+) else (
+    echo (Opcional) Si instalas Inno Setup 6, tambien genera dist\SoulVoz-Setup.exe automaticamente.
+)
+
 echo.
 echo Listo! Podes subir "dist\SoulVoz.zip" a GitHub Releases o copiar la carpeta "dist\SoulVoz" a otra PC.
 pause
