@@ -732,21 +732,21 @@ class SoulVozApp:
             self._ui(self._ultimo_netflix)
             return True
 
-        # Búsqueda libre ("Busca en X Y"): esperamos es_final y decodificamos el buffer con vocabulario completo
+        # Si hay palabras desconocidas al cerrar la frase, re-decodificamos con vocabulario completo
+        if es_final and "[unk]" in orden and recodificar_libre is not None:
+            texto_libre = recodificar_libre()
+            m_lib = WAKE_RE.search(texto_libre)
+            orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
+            if orden_lib:
+                orden = orden_lib
+
+        # Búsqueda libre ("Busca en X Y")
         busq = self._extraer_busqueda(orden)
         if busq:
             plataforma, consulta = busq
             if not es_final:
                 self._set_estado(f"🔍 Buscando en {plataforma.title()}...", "...", "#FACC15")
                 return False
-
-            if (not consulta or "[unk]" in consulta) and recodificar_libre is not None:
-                texto_libre = recodificar_libre()
-                m_lib = WAKE_RE.search(texto_libre)
-                orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
-                busq_lib = self._extraer_busqueda(orden_lib)
-                if busq_lib:
-                    plataforma, consulta = busq_lib
 
             self.armado_hasta = 0.0
             if not consulta or "[unk]" in consulta:
@@ -768,11 +768,13 @@ class SoulVozApp:
             self._ui(lambda: self._seleccionar_primero("primer_enlace"))
             return True
 
-        for cmd in COMANDOS:
-            if any(coincide(orden, f) for f in cmd["frases"]):
-                self.armado_hasta = 0.0
-                self._ui(lambda c=cmd: self._abrir_faltantes(c))
-                return True
+        # Solo ejecutamos COMANDOS en es_final para que "youtube"/"netflix"/"google" no pisen "busca en..." ni "ultimo que vi"
+        if es_final:
+            for cmd in COMANDOS:
+                if any(coincide(orden, f) for f in cmd["frases"]):
+                    self.armado_hasta = 0.0
+                    self._ui(lambda c=cmd: self._abrir_faltantes(c))
+                    return True
 
         if es_final:
             self.armado_hasta = 0.0
