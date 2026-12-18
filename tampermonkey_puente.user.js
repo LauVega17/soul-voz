@@ -101,7 +101,7 @@
           'a, button, [role="button"]',
         ];
         for (const sel of grupos) {
-          const minDim = sel.startsWith('a, button') ? 65 : 40;
+          const minDim = sel.startsWith('a, button') ? 50 : 40;
           const visibles = Array.from(document.querySelectorAll(sel)).filter(el => {
             const r = el.getBoundingClientRect();
             const txt = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase();
