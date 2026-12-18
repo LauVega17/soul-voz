@@ -19,5 +19,9 @@ if not exist ".venv\Scripts\python.exe" (
     soul_voz.py
 
 echo.
-echo Listo! Copia la carpeta "dist\SoulVoz" completa a la otra PC y abri SoulVoz.exe.
+echo Comprimiendo dist\SoulVoz.zip para GitHub Releases...
+".venv\Scripts\python.exe" -c "import shutil; shutil.make_archive('dist/SoulVoz', 'zip', 'dist', 'SoulVoz')"
+
+echo.
+echo Listo! Podes subir "dist\SoulVoz.zip" a GitHub Releases o copiar la carpeta "dist\SoulVoz" a otra PC.
 pause
