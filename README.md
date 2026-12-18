@@ -10,6 +10,7 @@ Control por voz local, liviano y offline para Windows usando Vosk.
 - **"Soul, pon lo último que vi en netflix"** → Abre/continúa el primer título de "Seguir viendo" en Netflix (requiere `tampermonkey_puente.user.js`).
 - **"Soul, selecciona el primer video / serie / película / enlace"** → Abre el primer resultado en YouTube, Netflix o Google (con `tampermonkey_puente.user.js` en la pestaña activa, o fallback automático en búsquedas de YouTube).
 - **"Soul, selecciona la primera / segunda / ... / última pestaña"** → Muestra esa pestaña en la ventana del navegador que se ve en pantalla.
+- **"Soul, cierra la pestaña"** / **"Soul, cierra la primera / segunda pestaña"** → Cierra la pestaña actual o la indicada.
 - **"Soul, subeme / bajame el volumen [un X por ciento] de mi pc"** → Sube o baja el volumen maestro de Windows.
 - **"Soul, subeme / bajame el volumen [un X por ciento] [del video]"** → Sube o baja el volumen del video activo (vía `tampermonkey_puente.user.js`, con fallback al volumen de la PC).
 - **"Soul, dormir"** / **"Soul, despertar"** → Pausa y reactiva la escucha por voz.

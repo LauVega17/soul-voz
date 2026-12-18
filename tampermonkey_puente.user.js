@@ -20,10 +20,13 @@
 
   const clickConEspera = (selectores, intentos = 20) => {
     for (const sel of selectores) {
-      const el = document.querySelector(sel);
-      if (el) {
-        el.click();
-        return;
+      const lista = document.querySelectorAll(sel);
+      for (const el of lista) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          el.click();
+          return;
+        }
       }
     }
     if (intentos > 0) {
@@ -35,7 +38,13 @@
     const accion = data.accion;
     if (accion === 'primer_video') {
       if (location.hostname.includes('youtube.com')) {
-        clickConEspera(['ytd-video-renderer a#video-title', 'ytd-video-renderer a#thumbnail'], 5);
+        clickConEspera([
+          'ytd-video-renderer a#video-title',
+          'ytd-video-renderer a#thumbnail',
+          'yt-lockup-view-model a[href*="/watch?v="]',
+          'ytd-rich-item-renderer a[href*="/watch?v="]',
+          '#contents a[href*="/watch?v="]',
+        ], 8);
       } else if (location.hostname.includes('netflix.com')) {
         clickConEspera(['[data-uia="search-page"] .title-card a', '.galleryContent .title-card a', '.title-card a'], 8);
       }

@@ -1,3 +1,5 @@
+import audioop
+from collections import deque
 import ctypes
 import json
 import os
@@ -50,10 +52,13 @@ BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google|netfl
 ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
 VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolumen\b|\bvolumen\s+(?:arriba|mas|alto)\b")
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
-PORCENTAJE_RE = re.compile(r"\b(?:un\s+)?([a-z0-9\s]+?)\s+por\s*ciento\b")
+PORCENTAJE_RE = re.compile(r"\b(?:un|al|en)?\s*([a-z0-9\s]+?)\s+por\s*ciento\b")
 PESTANA_RE = re.compile(
     r"\b(?:selecciona(?:r)?|anda|ir|ve|pone|pon|cambia(?:r)?|mostra(?:r)?)?\s*(?:a\s+)?(?:la\s+)?"
     r"(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana\b"
+)
+CERRAR_PESTANA_RE = re.compile(
+    r"\b(?:cierra|cerrar)\s+(?:(?:la\s+)?(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana|(?:esta\s+|la\s+)?pestana)\b"
 )
 PRIMER_VIDEO_RE = re.compile(
     r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+|la\s+)?primer[ao]?\s+(?:video|pelicula|serie|resultado)\b"
@@ -86,11 +91,12 @@ GRAMATICA = [
     "pon", "pone", "abrir", "abre", "netflix", "neflix", "net", "flix",
     "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
     "busca", "buscar", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
+    "cierra", "cerrar", "esta",
     "primer", "primera", "segunda", "tercera", "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
     "pestana", "video", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
-    "mas", "menos", "un", "por", "ciento", "porciento", "y",
+    "mas", "menos", "un", "al", "por", "ciento", "porciento", "y",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
     "diez", "once", "doce", "quince", "veinte", "veinticinco",
     "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa", "cien",
@@ -197,10 +203,10 @@ def cambiar_volumen_pc(subir: bool, porcentaje: int = 10) -> None:
         ctypes.windll.user32.keybd_event(vk, 0, keyeventf_keyup, 0)
 
 
-def seleccionar_pestana_navegador(indice: int) -> bool:
-    """Enfoca el navegador visible en pantalla y envía Ctrl+<indice> para mostrar esa pestaña."""
+def _enfocar_navegador_visible():
+    """Devuelve el HWND del navegador visible más al frente y lo enfoca."""
     if sys.platform != "win32":
-        return False
+        return None
     user32 = ctypes.windll.user32
     marcas = ("chrome", "edge", "firefox", "mozilla", "brave", "opera")
     objetivo = None
@@ -226,23 +232,41 @@ def seleccionar_pestana_navegador(indice: int) -> bool:
             nonlocal objetivo
             if es_navegador(hwnd):
                 objetivo = hwnd
-                return False  # El primer visible en Z-order es el que se ve en pantalla
+                return False
             return True
 
         user32.EnumWindows(enum_proc(callback), 0)
 
-    if not objetivo:
-        return False
+    if objetivo:
+        user32.SetForegroundWindow(objetivo)
+        time.sleep(0.05)
+    return objetivo
 
-    user32.SetForegroundWindow(objetivo)
-    time.sleep(0.05)
+
+def _enviar_ctrl(vk_tecla: int) -> None:
+    user32 = ctypes.windll.user32
     vk_ctrl = 0x11
-    vk_num = 0x30 + max(1, min(9, indice))
     keyup = 0x0002
     user32.keybd_event(vk_ctrl, 0, 0, 0)
-    user32.keybd_event(vk_num, 0, 0, 0)
-    user32.keybd_event(vk_num, 0, keyup, 0)
+    user32.keybd_event(vk_tecla, 0, 0, 0)
+    user32.keybd_event(vk_tecla, 0, keyup, 0)
     user32.keybd_event(vk_ctrl, 0, keyup, 0)
+
+
+def seleccionar_pestana_navegador(indice: int) -> bool:
+    if not _enfocar_navegador_visible():
+        return False
+    _enviar_ctrl(0x30 + max(1, min(9, indice)))
+    return True
+
+
+def cerrar_pestana_navegador(indice: int | None = None) -> bool:
+    if not _enfocar_navegador_visible():
+        return False
+    if indice is not None:
+        _enviar_ctrl(0x30 + max(1, min(9, indice)))
+        time.sleep(0.06)
+    _enviar_ctrl(0x57)  # Ctrl + W
     return True
 
 
@@ -296,7 +320,7 @@ class SoulVozApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Soul Voz")
-        self.root.geometry("460x495")
+        self.root.geometry("465x510")
         self.root.resizable(False, False)
         self.root.configure(bg="#0F172A")
 
@@ -317,6 +341,7 @@ class SoulVozApp:
         self.accion_lock = threading.Lock()
         self.audio_q: queue.Queue[bytes] = queue.Queue()
         self._ultimo_estado_ui: tuple[str, str, str] | None = None
+        self._ganancia_agc = 1.0
 
         self._construir_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._al_cerrar)
@@ -387,9 +412,10 @@ class SoulVozApp:
         ejemplos = (
             '• "Soul, todo lo de gran hermano"  /  "gran hermano"\n'
             '• "Soul, netflix"  /  "youtube"  /  "inicio"\n'
-            '• "Soul, busca en youtube / google / netflix"\n'
+            '• "Soul, busca en youtube / google / netflix <texto>"\n'
             '• "Soul, pon lo último que vi en netflix"\n'
             '• "Soul, selecciona el primer video / enlace / primera pestaña"\n'
+            '• "Soul, cierra la pestaña"  /  "cierra la segunda pestaña"\n'
             '• "Soul, subeme / bajame el volumen (un 20%)" (video o PC)\n'
             '• "Soul, dormir"  /  "Soul, despertar"'
         )
@@ -476,7 +502,7 @@ class SoulVozApp:
         if self.dormido:
             self._set_estado("😴 Dormido", 'Decí "Soul, despertar" para reactivar', "#94A3B8")
         else:
-            self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente cerca del micrófono", "#4ADE80")
+            self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente (también desde lejos)", "#4ADE80")
 
     def _asegurar_modelo(self) -> Model:
         model_dir = ruta_modelo()
@@ -500,6 +526,19 @@ class SoulVozApp:
         zip_path.unlink(missing_ok=True)
         self._ui(lambda: self.barra.pack_forget())
         return Model(str(model_dir))
+
+    def _amplificar_lejos(self, data: bytes) -> bytes:
+        """AGC liviano en C (audioop): amplifica voces lejanas/bajas sin saturar el silencio."""
+        rms = audioop.rms(data, 2)
+        if rms > 70:
+            objetivo = 4500.0
+            deseada = min(8.0, max(1.0, objetivo / rms))
+            self._ganancia_agc = self._ganancia_agc * 0.5 + deseada * 0.5
+        else:
+            self._ganancia_agc = max(1.0, self._ganancia_agc * 0.8)
+        if self._ganancia_agc > 1.15:
+            return audioop.mul(data, 2, self._ganancia_agc)
+        return data
 
     def _abrir_faltantes(self, cmd: dict) -> None:
         titulos = titulos_ventanas_abiertas()
@@ -550,7 +589,7 @@ class SoulVozApp:
         self._set_estado(f"{ico} {accion_txt} volumen del video ({porcentaje}%)", "", "#4ADE80")
 
         def verificar_fallback():
-            time.sleep(0.8)
+            time.sleep(0.9)
             with self.accion_lock:
                 sin_consumir = self.accion_pendiente == payload
                 if sin_consumir:
@@ -584,7 +623,6 @@ class SoulVozApp:
         threading.Thread(target=verificar_fallback, daemon=True).start()
 
     def _procesar_busqueda_libre(self, texto: str, es_final: bool) -> bool:
-        """Procesa el texto dictado cuando el usuario activó el modo búsqueda libre."""
         consulta = texto.strip().lower()
         if not consulta:
             return False
@@ -596,7 +634,16 @@ class SoulVozApp:
         self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
         return True
 
-    def _procesar(self, texto: str, es_final: bool) -> bool:
+    def _extraer_busqueda(self, orden: str) -> tuple[str, str] | None:
+        bm1 = BUSCAR_EN_RE.search(orden)
+        bm2 = BUSCAR_X_EN_RE.search(orden)
+        if bm1:
+            return normalizar_plataforma(bm1.group(1)), (bm1.group(2) or "").strip()
+        if bm2:
+            return normalizar_plataforma(bm2.group(2)), bm2.group(1).strip()
+        return None
+
+    def _procesar(self, texto: str, es_final: bool, recodificar_libre=None) -> bool:
         dicho = texto.strip().lower()
         if not dicho or self.pausado:
             return False
@@ -628,17 +675,14 @@ class SoulVozApp:
             self._estado_reposo()
             return True
 
-        # Control de volumen (con porcentaje opcional, PC o video)
+        # Control de volumen: siempre esperamos es_final para no cortar antes de "un X por ciento"
         es_subir = bool(VOL_SUBIR_RE.search(orden))
         es_bajar = bool(VOL_BAJAR_RE.search(orden))
         if es_subir or es_bajar:
+            if not es_final:
+                return False
             pm = PORCENTAJE_RE.search(orden)
-            # Si menciona porcentaje pero aún no cerró la frase, esperamos es_final para leer el número completo
-            if ("por ciento" in orden or "porciento" in orden) and not es_final:
-                return False
-            porcentaje = texto_a_numero(pm.group(1)) if pm else None
-            if ("por ciento" in orden or "porciento" in orden) and porcentaje is None and not es_final:
-                return False
+            porcentaje = texto_a_numero(pm.group(1)) if pm else texto_a_numero(orden)
             porcentaje = porcentaje or 10
             subir = es_subir
 
@@ -652,8 +696,21 @@ class SoulVozApp:
             elif "video" in orden:
                 self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=False))
             else:
-                # Sin especificar: intenta video y si no hay puente activo ajusta el de la PC
                 self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=True))
+            return True
+
+        # Cerrar pestaña actual o una pestaña específica
+        cm = CERRAR_PESTANA_RE.search(orden)
+        if cm:
+            val = cm.group(1)
+            idx = (int(val) if val.isdigit() else ORDINALES_PESTANA.get(val, 1)) if val else None
+            self.armado_hasta = 0.0
+            if cerrar_pestana_navegador(idx):
+                msg = f"✖ Cerrando pestaña {idx}" if idx else "✖ Cerrando pestaña actual"
+                self._set_estado(msg, "", "#4ADE80")
+            else:
+                self._set_estado("❓ No encontré un navegador visible", "", "#F87171")
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
 
         # Cambiar de pestaña en el navegador visible en pantalla
@@ -675,29 +732,28 @@ class SoulVozApp:
             self._ui(self._ultimo_netflix)
             return True
 
-        # Búsqueda: activa el reconocedor libre para la consulta
-        bm1 = BUSCAR_EN_RE.search(orden)
-        bm2 = BUSCAR_X_EN_RE.search(orden)
-        if bm1 or bm2:
-            if bm1:
-                plataforma = normalizar_plataforma(bm1.group(1))
-                consulta = (bm1.group(2) or "").strip()
-            else:
-                consulta = bm2.group(1).strip()
-                plataforma = normalizar_plataforma(bm2.group(2))
+        # Búsqueda libre ("Busca en X Y"): esperamos es_final y decodificamos el buffer con vocabulario completo
+        busq = self._extraer_busqueda(orden)
+        if busq:
+            plataforma, consulta = busq
+            if not es_final:
+                self._set_estado(f"🔍 Buscando en {plataforma.title()}...", "...", "#FACC15")
+                return False
 
+            if (not consulta or "[unk]" in consulta) and recodificar_libre is not None:
+                texto_libre = recodificar_libre()
+                m_lib = WAKE_RE.search(texto_libre)
+                orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
+                busq_lib = self._extraer_busqueda(orden_lib)
+                if busq_lib:
+                    plataforma, consulta = busq_lib
+
+            self.armado_hasta = 0.0
             if not consulta or "[unk]" in consulta:
-                if not es_final:
-                    return False
-                self.armado_hasta = 0.0
                 self.busqueda_pendiente = (plataforma, time.monotonic() + 8.0)
                 self._set_estado(f"🔍 ¿Qué busco en {plataforma.title()}?", "Decilo ahora...", "#FACC15")
                 return True
 
-            if not es_final:
-                self._set_estado(f"🔍 Buscando en {plataforma.title()}...", consulta, "#FACC15")
-                return False
-            self.armado_hasta = 0.0
             self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
             return True
 
@@ -730,8 +786,19 @@ class SoulVozApp:
             self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8")
             rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(GRAMATICA, ensure_ascii=False))
             rec_cmd.SetWords(False)
-            # Lazy: solo se crea si se usa búsqueda libre para ahorrar RAM/CPU al inicio
             rec_libre = None
+            buffer_frase: deque[bytes] = deque(maxlen=24)  # ~6 segundos de audio de la frase actual
+
+            def decodificar_buffer_libre() -> str:
+                nonlocal rec_libre
+                if not buffer_frase:
+                    return ""
+                if rec_libre is None:
+                    rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
+                    rec_libre.SetWords(False)
+                rec_libre.Reset()
+                rec_libre.AcceptWaveform(b"".join(buffer_frase))
+                return json.loads(rec_libre.FinalResult()).get("text", "").strip().lower()
 
             def audio_callback(indata, _frames, _time_info, _status):
                 if not self.pausado and not self.cerrando:
@@ -758,6 +825,8 @@ class SoulVozApp:
                             self._estado_reposo()
                         continue
 
+                    data = self._amplificar_lejos(data)
+
                     if self.busqueda_pendiente:
                         if time.monotonic() > self.busqueda_pendiente[1]:
                             self.busqueda_pendiente = None
@@ -772,22 +841,23 @@ class SoulVozApp:
                             res = json.loads(rec_libre.Result())
                             if self._procesar_busqueda_libre(res.get("text", ""), es_final=True):
                                 rec_cmd.Reset()
+                                buffer_frase.clear()
                         else:
                             parcial = json.loads(rec_libre.PartialResult()).get("partial", "")
                             if parcial:
                                 self._procesar_busqueda_libre(parcial, es_final=False)
                         continue
 
+                    buffer_frase.append(data)
                     if rec_cmd.AcceptWaveform(data):
                         res = json.loads(rec_cmd.Result())
-                        if self._procesar(res.get("text", ""), es_final=True) and rec_libre:
-                            rec_libre.Reset()
+                        self._procesar(res.get("text", ""), es_final=True, recodificar_libre=decodificar_buffer_libre)
+                        buffer_frase.clear()
                     elif not self.dormido:
                         parcial = json.loads(rec_cmd.PartialResult()).get("partial", "")
                         if parcial and self._procesar(parcial, es_final=False):
                             rec_cmd.Reset()
-                            if rec_libre:
-                                rec_libre.Reset()
+                            buffer_frase.clear()
         except Exception as exc:
             self._ui(lambda: self.barra.pack_forget())
             self._set_estado("❌ Error al iniciar", str(exc), "#F87171")
