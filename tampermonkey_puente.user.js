@@ -123,18 +123,29 @@
             return;
           }
           target.scrollIntoView({ block: 'center' });
-          console.log('[SoulPuente] Click episodio:', target.innerText.trim().slice(0, 40));
-          target.click();
-          // Al hacer clic en un episodio colapsado de Netflix se abre su preview; tocamos la miniatura/botón Play
-          setTimeout(() => {
-            const playInterno = target.querySelector(
-              'a[href*="/watch/"], [data-uia*="play"], [data-uia="episode-pane-item-preview-open"] img, [data-uia="episode-pane-item-preview-open"] [role="button"], button[aria-label*="Reproducir"], button[aria-label*="Play"]'
-            ) || target.querySelector('[data-uia="episode-pane-item-preview-open"]');
-            if (playInterno && playInterno !== target) {
-              console.log('[SoulPuente] Click reproducir episodio');
-              playInterno.click();
+          const simularClic = el => {
+            if (!el) return;
+            for (const ev of ['pointerover', 'mouseover', 'mouseenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+              el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true }));
             }
-          }, 320);
+            if (typeof el.click === 'function') el.click();
+          };
+          console.log('[SoulPuente] Click episodio:', target.innerText.trim().slice(0, 40));
+          simularClic(target);
+          // Al hacer clic/hover en un episodio de Netflix se abre su preview; tocamos la miniatura/botón Play
+          setTimeout(() => {
+            const preview = target.querySelector('[data-uia="episode-pane-item-preview-open"]')
+              || document.querySelector('[data-uia="episode-pane-item-preview-open"]');
+            const playInterno = target.querySelector(
+              'a[href*="/watch/"], [data-uia*="play"], button[aria-label*="Reproducir"], button[aria-label*="Play"]'
+            ) || (preview && (preview.querySelector('a, button, [role="button"], img, svg') || preview));
+            if (playInterno && playInterno !== target) {
+              console.log('[SoulPuente] Click reproducir episodio:', playInterno.tagName, playInterno.dataset?.uia || '');
+              simularClic(playInterno);
+            } else {
+              console.warn('[SoulPuente] No encontré botón Play dentro del episodio');
+            }
+          }, 400);
         };
         setTimeout(() => esperarLista(), 250);
       });
