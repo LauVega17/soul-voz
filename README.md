@@ -46,7 +46,7 @@
 | Comando | Acción |
 | :--- | :--- |
 | `"Soul, todo lo de gran hermano"` | Abre DIRECTV GO y búsqueda de Gran Hermano en YouTube |
-| `"Soul, gran hermano"` / `"netflix"` / `"youtube"` / `"inicio"` | Abre el sitio en Google Chrome (sin duplicar si ya está visible) |
+| `"Soul, gran hermano"` / `"netflix"` / `"youtube"` / `"américa tv"` / `"inicio"` | Abre el sitio en Google Chrome (sin duplicar si ya está visible) |
 | `"Soul, busca en youtube / google / netflix <texto>"` | Busca directamente lo que dictes en esa plataforma |
 | `"Soul, pon lo último que vi en netflix"` | Continúa el primer título de *Seguir viendo* en Netflix *(requiere puente)* |
 | `"Soul, selecciona el primer perfil / segundo / tercer perfil"` | Elige el perfil en la pantalla de *¿Quién está viendo?* de Netflix *(requiere puente)* |
@@ -56,7 +56,8 @@
 | Comando | Acción |
 | :--- | :--- |
 | `"Soul, pausa"` / `"play"` / `"pantalla completa"` / `"mute"` | Controla el reproductor de video activo |
-| `"Soul, adelantá"` / `"retrocedé"` / `"siguiente episodio"` | Avanza o retrocede 10s, o pasa al siguiente video/episodio |
+| `"Soul, adelantá"` / `"retrocedé"` / `"siguiente"` / `"capítulo anterior"` | Avanza o retrocede 10s, o pasa al siguiente/anterior capítulo |
+| `"Soul, omitir intro"` / `"ve al capítulo <número>"` | Salta la intro/resumen o abre un capítulo específico en Netflix *(requiere puente)* |
 | `"scrolea para abajo"` / `"scrolea para arriba"` *(sin decir Soul)* | Scroll lento y continuo hasta que digas `"para"` o `"detente"` |
 | `"Soul, bajá"` / `"subí"` / `"atrás"` | Scroll puntual o volver a la página anterior |
 | `"Soul, selecciona la primera / segunda / ... / última pestaña"` | Cambia a esa pestaña en el navegador visible en pantalla |
