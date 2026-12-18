@@ -25,12 +25,14 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+if sys.platform == "win32":
+    import winreg
+
 import sounddevice as sd
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
 SetLogLevel(-1)
 
-# Rutas compatibles tanto con Python normal como con PyInstaller (.exe)
 if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).resolve().parent
     RES_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
@@ -40,6 +42,7 @@ else:
 
 MODEL_NAME = "vosk-model-small-es-0.42"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
+COMANDOS_FILE = APP_DIR / "comandos.json"
 
 SAMPLE_RATE = 16000
 BLOCK_SIZE = 4000  # 250 ms: buen equilibrio entre velocidad y bajo CPU en dual-core
@@ -69,6 +72,19 @@ PRIMER_VIDEO_RE = re.compile(
 )
 PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
 
+# Controles multimedia, navegación y apagado
+PAUSA_PLAY_RE = re.compile(r"\b(?:pausa(?:r)?|play|reanuda(?:r)?|segui(?:r)?)\b")
+PANTALLA_COMPLETA_RE = re.compile(r"\bpantalla\s+completa\b")
+MUTE_RE = re.compile(r"\b(?:mute|silencia(?:r)?|quita(?:r)?\s+(?:el\s+)?sonido|sonido)\b")
+ADELANTA_RE = re.compile(r"\badelant(?:a(?:r)?|e)\b")
+RETROCEDE_RE = re.compile(r"\bretroced(?:e(?:r)?|a)\b|\batras\s+video\b")
+SIGUIENTE_RE = re.compile(r"\bsiguiente\s+(?:video|episodio|capitulo)\b|\bproximo\s+(?:video|episodio|capitulo)\b")
+ATRAS_RE = re.compile(r"\b(?:volv(?:e|er)\s+)?atras\b")
+SCROLL_BAJA_RE = re.compile(r"\b(?:baja(?:r)?|abajo)\b")
+SCROLL_SUBE_RE = re.compile(r"\b(?:sub[ieí](?:r)?|arriba)\b")
+APAGAR_RE = re.compile(r"\bapaga(?:r)?\s+(?:la\s+)?(?:compu|computadora|pc)\b")
+CANCELAR_APAGADO_RE = re.compile(r"\bcancela(?:r)?\s+(?:el\s+)?apagado\b")
+
 ORDINALES_PESTANA = {
     "primera": 1, "segunda": 2, "tercera": 3, "cuarta": 4,
     "quinta": 5, "sexta": 6, "septima": 7, "octava": 8,
@@ -76,7 +92,7 @@ ORDINALES_PESTANA = {
 }
 
 NUM_UNIDADES = {
-    "cero": 0, "uno": 1, "un": 1, "dos": 2, "tres": 3, "cuatro": 4,
+    "cero": 0, "uno": 1, "un": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4,
     "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9,
     "diez": 10, "once": 11, "doce": 12, "trece": 13, "catorce": 14,
     "quince": 15, "dieciseis": 16, "diecisiete": 17, "dieciocho": 18, "diecinueve": 19,
@@ -89,8 +105,7 @@ NUM_DECENAS = {
     "sesenta": 60, "setenta": 70, "ochenta": 80, "noventa": 90, "cien": 100,
 }
 
-# Gramática cerrada para comandos: hace que Vosk sea mucho más rápido y liviano en PCs viejas
-GRAMATICA = [
+GRAMATICA_BASE = [
     "sol", "soul", "todo", "lo", "de", "gran", "hermano",
     "pon", "pone", "abrir", "abre", "netflix", "neflix", "net", "flix",
     "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
@@ -100,47 +115,84 @@ GRAMATICA = [
     "pestana", "video", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
-    "mas", "menos", "un", "al", "por", "ciento", "porciento", "y",
+    "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
+    "pausa", "pausar", "play", "reanuda", "reanudar", "pantalla", "completa",
+    "mute", "silenciar", "sonido", "adelanta", "adelantar", "retrocede", "retroceder",
+    "siguiente", "proximo", "episodio", "capitulo", "atras", "arriba", "abajo",
+    "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minutos", "hora",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
     "diez", "once", "doce", "quince", "veinte", "veinticinco",
     "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa", "cien",
     "[unk]",
 ]
 
-COMANDOS = [
+COMANDOS_DEFAULT = [
     {
         "nombre": "Todo lo de Gran Hermano",
-        "frases": [re.compile(r"todo.*gran hermano")],
+        "frases": ["todo lo de gran hermano", "todo gran hermano"],
         "items": [
-            ("https://www.directvgo.com/", ["directv", "dgo"]),
-            ("https://www.youtube.com/results?search_query=gran+hermano+hoy", ["youtube"]),
+            {"url": "https://www.directvgo.com/", "titulo": ["directv", "dgo"]},
+            {"url": "https://www.youtube.com/results?search_query=gran+hermano+hoy", "titulo": ["youtube"]},
         ],
     },
     {
         "nombre": "Gran Hermano (DGO)",
         "frases": ["gran hermano"],
-        "items": [("https://www.directvgo.com/", ["directv", "dgo"])],
+        "items": [{"url": "https://www.directvgo.com/", "titulo": ["directv", "dgo"]}],
     },
     {
         "nombre": "Netflix",
-        "frases": [NETFLIX_RE],
-        "items": [("https://www.netflix.com/browse", ["netflix"])],
+        "frases": ["netflix"],
+        "items": [{"url": "https://www.netflix.com/browse", "titulo": ["netflix"]}],
     },
     {
         "nombre": "YouTube",
         "frases": ["youtube"],
-        "items": [("https://www.youtube.com/", ["youtube"])],
+        "items": [{"url": "https://www.youtube.com/", "titulo": ["youtube"]}],
     },
     {
         "nombre": "Google",
         "frases": ["inicio", "volver", "google"],
-        "items": [("https://www.google.com/", ["google"])],
+        "items": [{"url": "https://www.google.com/", "titulo": ["google"]}],
     },
 ]
 
 
+def cargar_comandos() -> tuple[list[dict], list[str]]:
+    """Carga comandos.json (lo crea si no existe) y agrega sus palabras a la gramática."""
+    if not COMANDOS_FILE.exists():
+        try:
+            COMANDOS_FILE.write_text(json.dumps(COMANDOS_DEFAULT, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+    raw = COMANDOS_DEFAULT
+    if COMANDOS_FILE.exists():
+        try:
+            raw = json.loads(COMANDOS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            raw = COMANDOS_DEFAULT
+
+    palabras_extra = set()
+    comandos = []
+    for c in raw:
+        frases = []
+        for f in c.get("frases", []):
+            palabras_extra.update(f.lower().split())
+            if f.lower() == "netflix":
+                frases.append(NETFLIX_RE)
+            elif "todo" in f.lower() and "gran hermano" in f.lower():
+                frases.append(re.compile(r"todo.*gran hermano"))
+            else:
+                frases.append(f.lower())
+        items = [(it["url"], it.get("titulo", [])) for it in c.get("items", [])]
+        comandos.append({"nombre": c.get("nombre", "Sitio"), "frases": frases, "items": items})
+
+    gramatica = list(dict.fromkeys(GRAMATICA_BASE + sorted(palabras_extra)))
+    return comandos, gramatica
+
+
 def ruta_modelo() -> Path:
-    """Usa la carpeta del ejecutable si tiene permiso de escritura; si no, AppData."""
     local = APP_DIR / MODEL_NAME
     if local.exists():
         return local
@@ -156,7 +208,6 @@ def ruta_modelo() -> Path:
 
 
 def encontrar_chrome() -> str | None:
-    """Busca Google Chrome en Windows para abrirlo en lugar del navegador por defecto."""
     candidatos = [
         shutil.which("chrome"),
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -196,19 +247,22 @@ def texto_a_numero(texto: str) -> int | None:
 
 
 def cambiar_volumen_pc(subir: bool, porcentaje: int = 10) -> None:
-    """Sube o baja el volumen maestro de Windows (cada pulsación equivale a 2%)."""
     if sys.platform != "win32":
         return
     pasos = max(1, round(porcentaje / 2))
-    vk = 0xAF if subir else 0xAE  # VK_VOLUME_UP / VK_VOLUME_DOWN
-    keyeventf_keyup = 0x0002
+    vk = 0xAF if subir else 0xAE
     for _ in range(pasos):
         ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
-        ctypes.windll.user32.keybd_event(vk, 0, keyeventf_keyup, 0)
+        ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
+
+
+def _pulsar_tecla(vk: int) -> None:
+    if sys.platform == "win32":
+        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
 
 
 def _enfocar_navegador_visible():
-    """Devuelve el HWND del navegador visible más al frente y lo enfoca."""
     if sys.platform != "win32":
         return None
     user32 = ctypes.windll.user32
@@ -247,20 +301,19 @@ def _enfocar_navegador_visible():
     return objetivo
 
 
-def _enviar_ctrl(vk_tecla: int) -> None:
+def _enviar_combo(vk_mod: int, vk_tecla: int) -> None:
     user32 = ctypes.windll.user32
-    vk_ctrl = 0x11
     keyup = 0x0002
-    user32.keybd_event(vk_ctrl, 0, 0, 0)
+    user32.keybd_event(vk_mod, 0, 0, 0)
     user32.keybd_event(vk_tecla, 0, 0, 0)
     user32.keybd_event(vk_tecla, 0, keyup, 0)
-    user32.keybd_event(vk_ctrl, 0, keyup, 0)
+    user32.keybd_event(vk_mod, 0, keyup, 0)
 
 
 def seleccionar_pestana_navegador(indice: int) -> bool:
     if not _enfocar_navegador_visible():
         return False
-    _enviar_ctrl(0x30 + max(1, min(9, indice)))
+    _enviar_combo(0x11, 0x30 + max(1, min(9, indice)))
     return True
 
 
@@ -268,10 +321,41 @@ def cerrar_pestana_navegador(indice: int | None = None) -> bool:
     if not _enfocar_navegador_visible():
         return False
     if indice is not None:
-        _enviar_ctrl(0x30 + max(1, min(9, indice)))
+        _enviar_combo(0x11, 0x30 + max(1, min(9, indice)))
         time.sleep(0.06)
-    _enviar_ctrl(0x57)  # Ctrl + W
+    _enviar_combo(0x11, 0x57)  # Ctrl + W
     return True
+
+
+def autostart_activo() -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+            winreg.QueryValueEx(k, "SoulVoz")
+            return True
+    except OSError:
+        return False
+
+
+def configurar_autostart(activar: bool) -> None:
+    if sys.platform != "win32":
+        return
+    ruta_run = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ruta_run, 0, winreg.KEY_SET_VALUE) as k:
+        if activar:
+            if getattr(sys, "frozen", False):
+                cmd = f'"{sys.executable}"'
+            else:
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                exe = pyw if pyw.exists() else Path(sys.executable)
+                cmd = f'"{exe}" "{Path(__file__).resolve()}"'
+            winreg.SetValueEx(k, "SoulVoz", 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(k, "SoulVoz")
+            except OSError:
+                pass
 
 
 def titulos_ventanas_abiertas() -> list[str]:
@@ -307,7 +391,6 @@ def normalizar_plataforma(texto: str) -> str:
 
 
 def primer_video_youtube(consulta: str) -> str | None:
-    """Fallback sin Tampermonkey: obtiene el primer videoId de la búsqueda en YouTube."""
     try:
         url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(consulta)}"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -324,9 +407,9 @@ class SoulVozApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Soul Voz")
-        self.root.geometry("465x510")
+        self.root.geometry("490x540")
         self.root.resizable(False, False)
-        self.root.configure(bg="#0F172A")
+        self.root.configure(bg="#0B1120")
 
         ico = RES_DIR / "soul.ico"
         if ico.exists():
@@ -335,6 +418,7 @@ class SoulVozApp:
             except tk.TclError:
                 pass
 
+        self.comandos, self.gramatica = cargar_comandos()
         self.dormido = False
         self.pausado = False
         self.cerrando = False
@@ -344,112 +428,179 @@ class SoulVozApp:
         self.accion_pendiente: dict | None = None
         self.accion_lock = threading.Lock()
         self.audio_q: queue.Queue[bytes] = queue.Queue()
-        self._ultimo_estado_ui: tuple[str, str, str] | None = None
+        self._ultimo_estado_ui: tuple[str, str, str, str] | None = None
         self._ganancia_agc = 1.0
+        self.var_autostart = tk.BooleanVar(value=autostart_activo())
 
+        self._configurar_estilos()
         self._construir_ui()
         self.root.protocol("WM_DELETE_WINDOW", self._al_cerrar)
         threading.Thread(target=self._iniciar_puente_http, daemon=True).start()
         threading.Thread(target=self._iniciar_motor, daemon=True).start()
 
+    def _configurar_estilos(self) -> None:
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("Soul.Horizontal.TProgressbar", troughcolor="#0F172A", background="#38BDF8", thickness=8)
+        style.configure("Soul.TNotebook", background="#162032", borderwidth=0)
+        style.configure("Soul.TNotebook.Tab", background="#1E293B", foreground="#94A3B8", padding=(10, 5), font=("Segoe UI", 8, "bold"))
+        style.map("Soul.TNotebook.Tab", background=[("selected", "#0284C7")], foreground=[("selected", "#F8FAFC")])
+
     def _construir_ui(self) -> None:
-        header = tk.Frame(self.root, bg="#0F172A")
-        header.pack(fill="x", padx=22, pady=(18, 10))
+        # Encabezado con logo + pill de estado en vivo
+        header = tk.Frame(self.root, bg="#0B1120")
+        header.pack(fill="x", padx=20, pady=(16, 10))
 
         png = RES_DIR / "soul.png"
         if png.exists():
             try:
                 self.logo_img = tk.PhotoImage(file=str(png)).subsample(2, 2)
-                tk.Label(header, image=self.logo_img, bg="#0F172A").pack(side="left", padx=(0, 12))
+                tk.Label(header, image=self.logo_img, bg="#0B1120").pack(side="left", padx=(0, 12))
             except tk.TclError:
                 pass
 
-        titulos = tk.Frame(header, bg="#0F172A")
-        titulos.pack(side="left", fill="x")
-        tk.Label(titulos, text="Soul Voz", font=("Segoe UI", 18, "bold"), fg="#F8FAFC", bg="#0F172A").pack(anchor="w")
-        tk.Label(
-            titulos,
-            text="Control por voz local y liviano",
-            font=("Segoe UI", 9),
-            fg="#94A3B8",
-            bg="#0F172A",
-        ).pack(anchor="w")
+        titulos = tk.Frame(header, bg="#0B1120")
+        titulos.pack(side="left", fill="x", expand=True)
+        tk.Label(titulos, text="Soul Voz", font=("Segoe UI", 18, "bold"), fg="#F8FAFC", bg="#0B1120").pack(anchor="w")
+        tk.Label(titulos, text="Asistente de voz local para tu PC", font=("Segoe UI", 9), fg="#64748B", bg="#0B1120").pack(anchor="w")
 
-        card = tk.Frame(self.root, bg="#1E293B", highlightbackground="#334155", highlightthickness=1)
-        card.pack(fill="x", padx=22, pady=8)
+        self.pill = tk.Label(
+            header,
+            text="● INICIANDO",
+            font=("Segoe UI", 8, "bold"),
+            fg="#38BDF8",
+            bg="#162032",
+            padx=10,
+            pady=4,
+        )
+        self.pill.pack(side="right", anchor="n", pady=4)
+
+        # Tarjeta principal de estado
+        card = tk.Frame(self.root, bg="#162032", highlightbackground="#263449", highlightthickness=1)
+        card.pack(fill="x", padx=20, pady=6)
 
         self.lbl_estado = tk.Label(
             card,
             text="⏳ Preparando motor de voz...",
             font=("Segoe UI", 12, "bold"),
             fg="#38BDF8",
-            bg="#1E293B",
+            bg="#162032",
             anchor="w",
         )
-        self.lbl_estado.pack(fill="x", padx=14, pady=(12, 4))
+        self.lbl_estado.pack(fill="x", padx=14, pady=(12, 3))
 
         self.lbl_detalle = tk.Label(
             card,
             text="Iniciando...",
             font=("Segoe UI", 9),
             fg="#CBD5E1",
-            bg="#1E293B",
+            bg="#162032",
             anchor="w",
         )
         self.lbl_detalle.pack(fill="x", padx=14, pady=(0, 10))
 
-        self.barra = ttk.Progressbar(card, mode="determinate", maximum=100)
+        self.barra = ttk.Progressbar(card, mode="determinate", maximum=100, style="Soul.Horizontal.TProgressbar")
         self.barra.pack(fill="x", padx=14, pady=(0, 12))
 
-        guia = tk.Frame(self.root, bg="#1E293B", highlightbackground="#334155", highlightthickness=1)
-        guia.pack(fill="both", expand=True, padx=22, pady=8)
+        # Guía de comandos por pestañas (compacta y clara)
+        nb = ttk.Notebook(self.root, style="Soul.TNotebook")
+        nb.pack(fill="both", expand=True, padx=20, pady=8)
 
-        tk.Label(
-            guia,
-            text='Decí "Soul" seguido de lo que quieras hacer:',
-            font=("Segoe UI", 9, "bold"),
-            fg="#E2E8F0",
-            bg="#1E293B",
-            anchor="w",
-        ).pack(fill="x", padx=14, pady=(10, 6))
+        tabs = [
+            (
+                "📺 Sitios y Búsqueda",
+                '• "Soul, todo lo de gran hermano"  (DGO + YouTube)\n'
+                '• "Soul, gran hermano"  /  "netflix"  /  "youtube"  /  "inicio"\n'
+                '• "Soul, busca en youtube / google / netflix <texto>"\n'
+                '• "Soul, pon lo último que vi en netflix"\n'
+                '• "Soul, selecciona el primer video / serie / enlace"',
+            ),
+            (
+                "🎬 Video y Pestañas",
+                '• "Soul, pausa"  /  "play"  /  "pantalla completa"\n'
+                '• "Soul, adelantá"  /  "retrocedé"  /  "siguiente episodio"\n'
+                '• "Soul, mute"  /  "subeme / bajame el volumen (un 20%)"\n'
+                '• "Soul, selecciona la primera / segunda / última pestaña"\n'
+                '• "Soul, cierra la pestaña"  /  "atrás"  /  "bajá"  /  "subí"',
+            ),
+            (
+                "⚙ PC y Sistema",
+                '• "Soul, subeme / bajame el volumen un 30% de mi pc"\n'
+                '• "Soul, apagá la compu en 30 minutos"\n'
+                '• "Soul, cancelá el apagado"\n'
+                '• "Soul, dormir"  /  "Soul, despertar"\n'
+                '• Editá comandos propios con el botón "📝 Comandos"',
+            ),
+        ]
 
-        ejemplos = (
-            '• "Soul, todo lo de gran hermano"  /  "gran hermano"\n'
-            '• "Soul, netflix"  /  "youtube"  /  "inicio"\n'
-            '• "Soul, busca en youtube / google / netflix <texto>"\n'
-            '• "Soul, pon lo último que vi en netflix"\n'
-            '• "Soul, selecciona el primer video / enlace / primera pestaña"\n'
-            '• "Soul, cierra la pestaña"  /  "cierra la segunda pestaña"\n'
-            '• "Soul, subeme / bajame el volumen (un 20%)" (video o PC)\n'
-            '• "Soul, dormir"  /  "Soul, despertar"'
-        )
-        tk.Label(
-            guia,
-            text=ejemplos,
-            font=("Segoe UI", 9),
-            fg="#94A3B8",
-            bg="#1E293B",
-            justify="left",
-            anchor="nw",
-        ).pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        for titulo_tab, cuerpo in tabs:
+            frame = tk.Frame(nb, bg="#162032")
+            tk.Label(
+                frame,
+                text=cuerpo,
+                font=("Segoe UI", 9),
+                fg="#CBD5E1",
+                bg="#162032",
+                justify="left",
+                anchor="nw",
+            ).pack(fill="both", expand=True, padx=14, pady=12)
+            nb.add(frame, text=titulo_tab)
+
+        # Barra inferior de acciones
+        footer = tk.Frame(self.root, bg="#0B1120")
+        footer.pack(fill="x", padx=20, pady=(4, 14))
 
         self.btn_pausa = tk.Button(
-            self.root,
-            text="⏸  Pausar escucha",
-            font=("Segoe UI", 10, "bold"),
+            footer,
+            text="⏸  Pausar",
+            font=("Segoe UI", 9, "bold"),
             fg="#F8FAFC",
-            bg="#334155",
-            activebackground="#475569",
+            bg="#1E293B",
+            activebackground="#334155",
             activeforeground="#F8FAFC",
             relief="flat",
             cursor="hand2",
             command=self._toggle_pausa,
             state="disabled",
+            padx=14,
+            pady=6,
         )
-        self.btn_pausa.pack(fill="x", padx=22, pady=(4, 16), ipady=6)
+        self.btn_pausa.pack(side="left")
+
+        tk.Button(
+            footer,
+            text="📝 Comandos",
+            font=("Segoe UI", 9, "bold"),
+            fg="#CBD5E1",
+            bg="#1E293B",
+            activebackground="#334155",
+            activeforeground="#F8FAFC",
+            relief="flat",
+            cursor="hand2",
+            command=self._abrir_comandos_json,
+            padx=12,
+            pady=6,
+        ).pack(side="left", padx=(8, 0))
+
+        tk.Checkbutton(
+            footer,
+            text="Iniciar con Windows",
+            variable=self.var_autostart,
+            command=lambda: configurar_autostart(self.var_autostart.get()),
+            font=("Segoe UI", 9),
+            fg="#94A3B8",
+            bg="#0B1120",
+            selectcolor="#162032",
+            activebackground="#0B1120",
+            activeforeground="#F8FAFC",
+            cursor="hand2",
+        ).pack(side="right")
+
+    def _abrir_comandos_json(self) -> None:
+        if COMANDOS_FILE.exists() and sys.platform == "win32":
+            os.startfile(str(COMANDOS_FILE))
 
     def _iniciar_puente_http(self) -> None:
-        """Servidor local mínimo para que Tampermonkey interactúe con la pestaña activa."""
         app = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -480,8 +631,9 @@ class SoulVozApp:
         if not self.cerrando:
             self.root.after(0, fn)
 
-    def _set_estado(self, texto: str, detalle: str = "", color: str = "#38BDF8") -> None:
-        estado = (texto, detalle, color)
+    def _set_estado(self, texto: str, detalle: str = "", color: str = "#38BDF8", pill: str | None = None) -> None:
+        pill_txt = pill or ("● ACTIVO" if color == "#4ADE80" else "● SOUL")
+        estado = (texto, detalle, color, pill_txt)
         if estado == self._ultimo_estado_ui:
             return
         self._ultimo_estado_ui = estado
@@ -489,34 +641,35 @@ class SoulVozApp:
         def _upd():
             self.lbl_estado.config(text=texto, fg=color)
             self.lbl_detalle.config(text=detalle)
+            self.pill.config(text=pill_txt, fg=color)
         self._ui(_upd)
 
     def _toggle_pausa(self) -> None:
         self.pausado = not self.pausado
         if self.pausado:
-            self.btn_pausa.config(text="▶  Reanudar escucha", bg="#0284C7")
-            self._set_estado("⏸ Pausado", "Tocá Reanudar para volver a escuchar", "#FBBF24")
+            self.btn_pausa.config(text="▶  Reanudar", bg="#0284C7")
+            self._set_estado("⏸ Pausado", "Tocá Reanudar para volver a escuchar", "#FBBF24", "● PAUSADO")
         else:
-            self.btn_pausa.config(text="⏸  Pausar escucha", bg="#334155")
+            self.btn_pausa.config(text="⏸  Pausar", bg="#1E293B")
             self._estado_reposo()
 
     def _estado_reposo(self) -> None:
         if self.pausado:
             return
         if self.dormido:
-            self._set_estado("😴 Dormido", 'Decí "Soul, despertar" para reactivar', "#94A3B8")
+            self._set_estado("😴 Dormido", 'Decí "Soul, despertar" para reactivar', "#94A3B8", "● DORMIDO")
         else:
-            self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente (también desde lejos)", "#4ADE80")
+            self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente (también desde lejos)", "#4ADE80", "● LISTO")
 
     def _asegurar_modelo(self) -> Model:
         model_dir = ruta_modelo()
         if model_dir.exists():
             self._ui(lambda: self.barra.pack_forget())
-            self._set_estado("💿 Cargando modelo desde disco...", "En HDD viejo puede tardar unos segundos", "#38BDF8")
+            self._set_estado("💿 Cargando modelo desde disco...", "En HDD viejo puede tardar unos segundos", "#38BDF8", "● CARGANDO")
             return Model(str(model_dir))
 
         zip_path = model_dir.parent / f"{MODEL_NAME}.zip"
-        self._set_estado("⬇ Descargando modelo de voz...", "Solo se hace la primera vez (~40 MB)", "#38BDF8")
+        self._set_estado("⬇ Descargando modelo de voz...", "Solo se hace la primera vez (~40 MB)", "#38BDF8", "● DESCARGANDO")
 
         def progreso(bloques, tam_bloque, total):
             if total > 0:
@@ -524,7 +677,7 @@ class SoulVozApp:
                 self._ui(lambda p=pct: (self.barra.config(value=p), self.lbl_detalle.config(text=f"Descargando... {p}%")))
 
         urllib.request.urlretrieve(MODEL_URL, zip_path, reporthook=progreso)
-        self._set_estado("📦 Instalando modelo...", "Descomprimiendo archivos...", "#38BDF8")
+        self._set_estado("📦 Instalando modelo...", "Descomprimiendo archivos...", "#38BDF8", "● INSTALANDO")
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(model_dir.parent)
         zip_path.unlink(missing_ok=True)
@@ -532,7 +685,6 @@ class SoulVozApp:
         return Model(str(model_dir))
 
     def _amplificar_lejos(self, data: bytes) -> bytes:
-        """AGC liviano en C (audioop): amplifica voces lejanas/bajas sin saturar el silencio."""
         rms = audioop.rms(data, 2)
         if rms > 70:
             objetivo = 4500.0
@@ -583,48 +735,46 @@ class SoulVozApp:
             abrir_en_chrome("https://www.netflix.com/browse#soul-ultimo")
         self.root.after(2500, self._estado_reposo)
 
-    def _ajustar_volumen_video(self, subir: bool, porcentaje: int, fallback_pc: bool) -> None:
-        delta = (porcentaje / 100.0) * (1 if subir else -1)
-        payload = {"accion": "vol_video", "delta": delta}
+    def _enviar_puente_con_fallback(self, payload: dict, fallback_fn=None) -> None:
         with self.accion_lock:
             self.accion_pendiente = payload
+
+        def verificar():
+            time.sleep(0.85)
+            with self.accion_lock:
+                sin_consumir = self.accion_pendiente == payload
+                if sin_consumir:
+                    self.accion_pendiente = None
+            if sin_consumir and fallback_fn is not None:
+                fallback_fn()
+            self._ui(lambda: self.root.after(1200, self._estado_reposo))
+
+        threading.Thread(target=verificar, daemon=True).start()
+
+    def _ajustar_volumen_video(self, subir: bool, porcentaje: int, fallback_pc: bool) -> None:
+        delta = (porcentaje / 100.0) * (1 if subir else -1)
         ico = "🔊" if subir else "🔉"
         accion_txt = "Subiendo" if subir else "Bajando"
         self._set_estado(f"{ico} {accion_txt} volumen del video ({porcentaje}%)", "", "#4ADE80")
 
-        def verificar_fallback():
-            time.sleep(0.9)
-            with self.accion_lock:
-                sin_consumir = self.accion_pendiente == payload
-                if sin_consumir:
-                    self.accion_pendiente = None
-            if sin_consumir and fallback_pc:
+        def fb():
+            if fallback_pc:
                 cambiar_volumen_pc(subir, porcentaje)
                 self._set_estado(f"{ico} {accion_txt} volumen de la PC ({porcentaje}%)", "", "#4ADE80")
-            self._ui(lambda: self.root.after(1200, self._estado_reposo))
 
-        threading.Thread(target=verificar_fallback, daemon=True).start()
+        self._enviar_puente_con_fallback({"accion": "vol_video", "delta": delta}, fb)
 
     def _seleccionar_primero(self, tipo: str) -> None:
-        payload = {"accion": tipo}
-        with self.accion_lock:
-            self.accion_pendiente = payload
         etiqueta = "primer video" if tipo == "primer_video" else "primer enlace"
         self._set_estado(f"👆 Seleccionando {etiqueta}...", "Ejecutando en el navegador", "#38BDF8")
 
-        def verificar_fallback():
-            time.sleep(1.2)
-            with self.accion_lock:
-                sin_consumir = self.accion_pendiente == payload
-                if sin_consumir:
-                    self.accion_pendiente = None
-            if sin_consumir and tipo == "primer_video" and self.ultima_busqueda_yt:
+        def fb():
+            if tipo == "primer_video" and self.ultima_busqueda_yt:
                 video_url = primer_video_youtube(self.ultima_busqueda_yt)
                 if video_url:
                     abrir_en_chrome(video_url)
-            self._ui(lambda: self.root.after(1500, self._estado_reposo))
 
-        threading.Thread(target=verificar_fallback, daemon=True).start()
+        self._enviar_puente_con_fallback({"accion": tipo}, fb)
 
     def _procesar_busqueda_libre(self, texto: str, es_final: bool) -> bool:
         consulta = texto.strip().lower()
@@ -657,7 +807,7 @@ class SoulVozApp:
             orden = dicho[m.end():].strip()
             if not orden:
                 self.armado_hasta = time.monotonic() + 8.0
-                self._set_estado("👂 Te escucho...", "Decime qué querés hacer", "#FACC15")
+                self._set_estado("👂 Te escucho...", "Decime qué querés hacer", "#FACC15", "● OYENDO")
                 return False
         elif time.monotonic() < self.armado_hasta:
             orden = dicho
@@ -679,7 +829,27 @@ class SoulVozApp:
             self._estado_reposo()
             return True
 
-        # Control de volumen: siempre esperamos es_final para no cortar antes de "un X por ciento"
+        # Apagado programado de Windows
+        if CANCELAR_APAGADO_RE.search(orden):
+            self.armado_hasta = 0.0
+            subprocess.Popen(["shutdown", "/a"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._set_estado("✅ Apagado cancelado", "", "#4ADE80")
+            self._ui(lambda: self.root.after(2000, self._estado_reposo))
+            return True
+
+        if APAGAR_RE.search(orden):
+            if not es_final:
+                return False
+            self.armado_hasta = 0.0
+            minutos = texto_a_numero(orden) or 30
+            if "hora" in orden and minutos <= 5:
+                minutos *= 60
+            subprocess.Popen(["shutdown", "/s", "/t", str(minutos * 60)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self._set_estado(f"⏻ Apagado en {minutos} min", 'Decí "Soul, cancelá el apagado" para anular', "#FBBF24")
+            self._ui(lambda: self.root.after(3000, self._estado_reposo))
+            return True
+
+        # Control de volumen (antes que scroll baja/subí)
         es_subir = bool(VOL_SUBIR_RE.search(orden))
         es_bajar = bool(VOL_BAJAR_RE.search(orden))
         if es_subir or es_bajar:
@@ -703,7 +873,60 @@ class SoulVozApp:
                 self._ui(lambda s=subir, p=porcentaje: self._ajustar_volumen_video(s, p, fallback_pc=True))
             return True
 
-        # Cerrar pestaña actual o una pestaña específica
+        # Controles de reproductor
+        if MUTE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("🔇 Silencio / Sonido", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "mute"}, lambda: _pulsar_tecla(0xAD)))
+            return True
+
+        if PAUSA_PLAY_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏯ Pausa / Play", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "play_pause"}, lambda: _pulsar_tecla(0xB3)))
+            return True
+
+        if PANTALLA_COMPLETA_RE.search(orden):
+            self.armado_hasta = 0.0
+            if _enfocar_navegador_visible():
+                _pulsar_tecla(0x46)  # F
+                self._set_estado("⛶ Pantalla completa", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            return True
+
+        if ADELANTA_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏩ Adelantando 10s", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback(
+                {"accion": "seek", "delta": 10},
+                lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x27)),
+            ))
+            return True
+
+        if RETROCEDE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏪ Retrocediendo 10s", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback(
+                {"accion": "seek", "delta": -10},
+                lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x25)),
+            ))
+            return True
+
+        if SIGUIENTE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏭ Siguiente episodio / video", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "siguiente"}))
+            return True
+
+        if ATRAS_RE.search(orden):
+            self.armado_hasta = 0.0
+            if _enfocar_navegador_visible():
+                _enviar_combo(0x12, 0x25)  # Alt + Left
+                self._set_estado("⬅ Volviendo atrás", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+            return True
+
+        # Cerrar o cambiar pestañas
         cm = CERRAR_PESTANA_RE.search(orden)
         if cm:
             val = cm.group(1)
@@ -717,7 +940,6 @@ class SoulVozApp:
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
 
-        # Cambiar de pestaña en el navegador visible en pantalla
         tm = PESTANA_RE.search(orden)
         if tm:
             val = tm.group(1)
@@ -730,13 +952,11 @@ class SoulVozApp:
             self._ui(lambda: self.root.after(1500, self._estado_reposo))
             return True
 
-        # Lo último visto en Netflix ("Seguir viendo")
         if ULTIMO_NETFLIX_RE.search(orden):
             self.armado_hasta = 0.0
             self._ui(self._ultimo_netflix)
             return True
 
-        # Si hay [unk] o la frase es larga (ej. búsqueda), re-decodificamos con vocabulario completo
         if es_final and recodificar_libre is not None and ("[unk]" in orden or len(orden.split()) >= 3):
             texto_libre = recodificar_libre()
             m_lib = WAKE_RE.search(texto_libre)
@@ -744,7 +964,6 @@ class SoulVozApp:
             if orden_lib:
                 orden = orden_lib
 
-        # Búsqueda libre ("Busca en X Y")
         busq = self._extraer_busqueda(orden)
         if busq:
             plataforma, consulta = busq
@@ -761,7 +980,6 @@ class SoulVozApp:
             self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
             return True
 
-        # Selección de primer video / primer enlace
         if PRIMER_VIDEO_RE.search(orden):
             self.armado_hasta = 0.0
             self._ui(lambda: self._seleccionar_primero("primer_video"))
@@ -772,15 +990,31 @@ class SoulVozApp:
             self._ui(lambda: self._seleccionar_primero("primer_enlace"))
             return True
 
-        # Solo ejecutamos COMANDOS en es_final para que "youtube"/"netflix"/"google" no pisen "busca en..." ni "ultimo que vi"
         if es_final:
-            for cmd in COMANDOS:
+            for cmd in self.comandos:
                 if any(coincide(orden, f) for f in cmd["frases"]):
                     self.armado_hasta = 0.0
                     self._ui(lambda c=cmd: self._abrir_faltantes(c))
                     return True
 
-        if es_final:
+            if SCROLL_BAJA_RE.search(orden):
+                self.armado_hasta = 0.0
+                self._set_estado("⬇ Bajando página", "", "#4ADE80")
+                self._ui(lambda: self._enviar_puente_con_fallback(
+                    {"accion": "scroll", "delta": 500},
+                    lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x22)),
+                ))
+                return True
+
+            if SCROLL_SUBE_RE.search(orden):
+                self.armado_hasta = 0.0
+                self._set_estado("⬆ Subiendo página", "", "#4ADE80")
+                self._ui(lambda: self._enviar_puente_con_fallback(
+                    {"accion": "scroll", "delta": -500},
+                    lambda: (_enfocar_navegador_visible() and _pulsar_tecla(0x21)),
+                ))
+                return True
+
             self.armado_hasta = 0.0
             self._set_estado("❓ No entendí", f'Escuché: "{orden}"', "#F87171")
             self.root.after(2500, self._estado_reposo)
@@ -789,11 +1023,11 @@ class SoulVozApp:
     def _iniciar_motor(self) -> None:
         try:
             model = self._asegurar_modelo()
-            self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8")
-            rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(GRAMATICA, ensure_ascii=False))
+            self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8", "● CARGANDO")
+            rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(self.gramatica, ensure_ascii=False))
             rec_cmd.SetWords(False)
             rec_libre = None
-            buffer_frase: deque[bytes] = deque(maxlen=24)  # ~6 segundos de audio de la frase actual
+            buffer_frase: deque[bytes] = deque(maxlen=24)
 
             def decodificar_buffer_libre() -> str:
                 nonlocal rec_libre
@@ -866,7 +1100,7 @@ class SoulVozApp:
                             buffer_frase.clear()
         except Exception as exc:
             self._ui(lambda: self.barra.pack_forget())
-            self._set_estado("❌ Error al iniciar", str(exc), "#F87171")
+            self._set_estado("❌ Error al iniciar", str(exc), "#F87171", "● ERROR")
 
     def _al_cerrar(self) -> None:
         self.cerrando = True

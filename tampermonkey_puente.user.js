@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Soul Voz - Puente Navegador
 // @namespace    https://tampermonkey.net/
-// @version      1.2
-// @description  Permite que Soul Voz interactúe con la pestaña activa (primer resultado, Netflix, volumen de video)
+// @version      1.3
+// @description  Control de video, reproducción, scroll y selección en la pestaña activa para Soul Voz
 // @author       Lau
 // @match        https://www.youtube.com/*
 // @match        https://www.google.com/*
@@ -36,6 +36,8 @@
 
   const ejecutar = data => {
     const accion = data.accion;
+    const v = document.querySelector('video');
+
     if (accion === 'primer_video') {
       if (location.hostname.includes('youtube.com')) {
         clickConEspera([
@@ -56,12 +58,28 @@
         '[data-list-context="continueWatching"] a.slider-refocus',
         '[data-uia="continue-watching"] a',
       ], 20);
-    } else if (accion === 'vol_video') {
-      const v = document.querySelector('video');
-      if (v) {
-        v.muted = false;
-        v.volume = Math.max(0, Math.min(1, v.volume + (data.delta || 0)));
+    } else if (accion === 'vol_video' && v) {
+      v.muted = false;
+      v.volume = Math.max(0, Math.min(1, v.volume + (data.delta || 0)));
+    } else if (accion === 'play_pause' && v) {
+      if (v.paused) v.play();
+      else v.pause();
+    } else if (accion === 'mute' && v) {
+      v.muted = !v.muted;
+    } else if (accion === 'seek' && v) {
+      v.currentTime = Math.max(0, v.currentTime + (data.delta || 0));
+    } else if (accion === 'siguiente') {
+      if (location.hostname.includes('youtube.com')) {
+        clickConEspera(['.ytp-next-button'], 3);
+      } else if (location.hostname.includes('netflix.com')) {
+        clickConEspera([
+          '[data-uia="next-episode-seamless-button"]',
+          '[data-uia="control-next"]',
+          'button[aria-label*="Siguiente"]',
+        ], 5);
       }
+    } else if (accion === 'scroll') {
+      window.scrollBy({ top: data.delta || 500, behavior: 'smooth' });
     }
   };
 
