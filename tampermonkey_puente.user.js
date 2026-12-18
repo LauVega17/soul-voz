@@ -47,6 +47,20 @@
     }
   };
 
+  const activarTarjetaNetflix = el => {
+    if (!el) return;
+    el.focus();
+    el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+    el.click();
+    // Si abrió la ficha/modal de la serie, tocamos Reproducir automáticamente
+    setTimeout(() => {
+      const playBtn = document.querySelector(
+        '[data-uia="play-button"], [aria-label="Reproducir"], [aria-label="Play"], a[href*="/watch/"]'
+      );
+      if (playBtn && playBtn !== el) playBtn.click();
+    }, 700);
+  };
+
   const ejecutar = data => {
     const accion = data.accion;
     const host = location.hostname;
@@ -64,14 +78,13 @@
           '#contents a[href*="/watch?v="]',
         ], 10);
       } else if (host.includes('netflix.com')) {
-        clickConEspera([
-          '[data-uia="search-page"] .title-card a',
-          '.galleryContent .title-card a',
-          '.title-card a',
-          '.title-card-container a',
-          'a[href*="/watch/"]',
-          '[data-uia="search-page"] button',
-        ], 8);
+        const card = document.querySelector(
+          '[data-uia="search-page"] [data-uia="video-card"], [data-uia="search-page"] .title-card a, ' +
+          '[data-uia="video-card"] a, [data-uia="video-card"], .galleryContent .title-card a, ' +
+          '.title-card a, a[role="link"][href*="/watch/"], a[role="link"][href*="/title/"]'
+        );
+        if (card) activarTarjetaNetflix(card);
+        else clickConEspera(['.title-card a', 'a[href*="/watch/"]', '[data-uia="search-page"] button'], 8);
       } else if (host.includes('disneyplus.com')) {
         clickConEspera(['[data-testid="search-results"] a', 'a[href*="/video/"]', 'a[href*="/browse/"]'], 8);
       } else if (host.includes('max.com')) {
@@ -86,10 +99,15 @@
     } else if (accion === 'primer_enlace' && host.includes('google.')) {
       clickConEspera(['#search a:has(h3)', '#rso a:has(h3)'], 5);
     } else if (accion === 'netflix_ultimo' && host.includes('netflix.com')) {
+      if (!location.pathname.startsWith('/browse')) {
+        location.href = 'https://www.netflix.com/browse#soul-ultimo';
+        return;
+      }
       const buscarSeguirViendo = (intentos = 15) => {
         const selectores = [
+          '[data-list-context="continueWatching"] [data-uia="video-card"]',
           '[data-list-context="continueWatching"] .title-card a',
-          '[data-list-context="continueWatching"] a.slider-refocus',
+          '[data-list-context="continueWatching"] a[role="link"]',
           '[data-uia="continue-watching"] a',
           '[data-uia*="continue"] a',
           '[data-uia*="continue"] button',
@@ -98,28 +116,29 @@
           const el = document.querySelector(sel);
           if (el) {
             console.log('[SoulPuente] Click seguir viendo:', el);
-            el.click();
+            activarTarjetaNetflix(el);
             return;
           }
         }
-        // Búsqueda por texto de fila ("Seguir viendo" / "Continuar viendo")
-        const headers = Array.from(document.querySelectorAll('h2, .rowHeader, .row-header-title, [data-uia*="row"]'));
-        for (const h of headers) {
-          const txt = (h.innerText || '').toLowerCase();
+        // Búsqueda jerárquica por LoLoMo (.lolomoRow -> h2)
+        const filas = Array.from(document.querySelectorAll('.lolomoRow, section, [data-list-context]'));
+        for (const fila of filas) {
+          const h = fila.querySelector('h2, .rowHeader, .row-header-title');
+          const txt = (h?.innerText || '').toLowerCase();
           if (txt.includes('seguir viendo') || txt.includes('continuar viendo') || txt.includes('continue watching')) {
-            const fila = h.closest('.lolomoRow, section, [data-list-context]') || h.parentElement?.parentElement;
-            const target = fila?.querySelector('a[href*="/watch/"], a[href*="/title/"], .title-card a, button');
+            const target = fila.querySelector('[data-uia="video-card"], a[role="link"], a[href*="/watch/"], a[href*="/title/"], .title-card a, button');
             if (target) {
-              console.log('[SoulPuente] Click seguir viendo (fila):', target);
-              target.click();
+              console.log('[SoulPuente] Click seguir viendo (lolomoRow):', target);
+              activarTarjetaNetflix(target);
               return;
             }
           }
         }
-        const watchLink = document.querySelector('a[href*="/watch/"]');
-        if (watchLink) {
-          console.log('[SoulPuente] Click primer /watch/:', watchLink);
-          watchLink.click();
+        if (intentos === 10) window.scrollBy(0, 450); // Ayuda a disparar lazy-loading si no está arriba
+        const watchLink = document.querySelector('[data-uia="play-button"], a[href*="/watch/"]');
+        if (watchLink && intentos < 5) {
+          console.log('[SoulPuente] Click primer play/watch:', watchLink);
+          activarTarjetaNetflix(watchLink);
           return;
         }
         if (intentos > 0) setTimeout(() => buscarSeguirViendo(intentos - 1), 400);
