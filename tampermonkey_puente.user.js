@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Soul Voz - Puente Navegador
 // @namespace    https://tampermonkey.net/
-// @version      1.0
-// @description  Permite que Soul Voz seleccione el primer video de YouTube o primer enlace de Google en la pestaña activa
+// @version      1.1
+// @description  Permite que Soul Voz seleccione el primer resultado o continúe lo último visto en Netflix
 // @author       Lau
 // @match        https://www.youtube.com/*
 // @match        https://www.google.com/*
 // @match        https://www.google.com.ar/*
+// @match        https://www.netflix.com/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
 // @run-at       document-idle
@@ -16,15 +17,41 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const ejecutar = accion => {
-    if (accion === 'primer_video' && location.hostname.includes('youtube.com')) {
-      const el = document.querySelector('ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail');
-      if (el) el.click();
-    } else if (accion === 'primer_enlace' && location.hostname.includes('google.')) {
-      const el = document.querySelector('#search a:has(h3), #rso a:has(h3)');
-      if (el) el.click();
+  const clickConEspera = (selectores, intentos = 20) => {
+    for (const sel of selectores) {
+      const el = document.querySelector(sel);
+      if (el) {
+        el.click();
+        return;
+      }
+    }
+    if (intentos > 0) {
+      setTimeout(() => clickConEspera(selectores, intentos - 1), 400);
     }
   };
+
+  const ejecutar = accion => {
+    if (accion === 'primer_video') {
+      if (location.hostname.includes('youtube.com')) {
+        clickConEspera(['ytd-video-renderer a#video-title', 'ytd-video-renderer a#thumbnail'], 5);
+      } else if (location.hostname.includes('netflix.com')) {
+        clickConEspera(['[data-uia="search-page"] .title-card a', '.galleryContent .title-card a', '.title-card a'], 8);
+      }
+    } else if (accion === 'primer_enlace' && location.hostname.includes('google.')) {
+      clickConEspera(['#search a:has(h3)', '#rso a:has(h3)'], 5);
+    } else if (accion === 'netflix_ultimo' && location.hostname.includes('netflix.com')) {
+      clickConEspera([
+        '[data-list-context="continueWatching"] .title-card a',
+        '[data-list-context="continueWatching"] a.slider-refocus',
+        '[data-uia="continue-watching"] a',
+      ], 20);
+    }
+  };
+
+  if (location.hostname.includes('netflix.com') && location.hash === '#soul-ultimo') {
+    history.replaceState(null, '', location.pathname + location.search);
+    ejecutar('netflix_ultimo');
+  }
 
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;

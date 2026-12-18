@@ -36,9 +36,12 @@ BLOCK_SIZE = 4000  # 250 ms por bloque
 BRIDGE_PORT = 8765
 
 WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
-BUSCAR_EN_RE = re.compile(r"\bbusca(?:r)?\s+en\s+(youtube|google)\s+(.+)")
-BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google)\b")
-PRIMER_VIDEO_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+video\b")
+BUSCAR_EN_RE = re.compile(r"\bbusca(?:r)?\s+en\s+(youtube|google|netflix)\s+(.+)")
+BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google|netflix)\b")
+ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
+PRIMER_VIDEO_RE = re.compile(
+    r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+|la\s+)?primer[ao]?\s+(?:video|pelicula|serie|resultado)\b"
+)
 PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
 
 COMANDOS = [
@@ -220,9 +223,9 @@ class SoulVozApp:
         ejemplos = (
             '• "Soul, todo lo de gran hermano"  (DGO + YouTube)\n'
             '• "Soul, gran hermano"  /  "Soul, netflix"  /  "Soul, youtube"\n'
-            '• "Soul, busca en youtube <lo que quieras>"\n'
-            '• "Soul, busca en google <lo que quieras>"\n'
-            '• "Soul, selecciona el primer video" / "primer enlace"\n'
+            '• "Soul, busca en youtube / google / netflix <texto>"\n'
+            '• "Soul, pon lo último que vi en netflix"\n'
+            '• "Soul, selecciona el primer video / serie / enlace"\n'
             '• "Soul, dormir"  /  "Soul, despertar"'
         )
         tk.Label(
@@ -347,10 +350,23 @@ class SoulVozApp:
             self.ultima_busqueda_yt = consulta
             url = f"https://www.youtube.com/results?search_query={q}"
             self._set_estado("🔍 Buscando en YouTube...", consulta, "#38BDF8")
+        elif plataforma == "netflix":
+            url = f"https://www.netflix.com/search?q={q}"
+            self._set_estado("🔍 Buscando en Netflix...", consulta, "#38BDF8")
         else:
             url = f"https://www.google.com/search?q={q}"
             self._set_estado("🔍 Buscando en Google...", consulta, "#38BDF8")
         webbrowser.open_new_tab(url)
+        self.root.after(2500, self._estado_reposo)
+
+    def _ultimo_netflix(self) -> None:
+        self._set_estado("▶ Abriendo lo último que viste...", "Netflix — Seguir viendo", "#38BDF8")
+        en_netflix = any("netflix" in t for t in titulos_ventanas_abiertas())
+        if en_netflix:
+            with self.accion_lock:
+                self.accion_pendiente = "netflix_ultimo"
+        else:
+            webbrowser.open_new_tab("https://www.netflix.com/browse#soul-ultimo")
         self.root.after(2500, self._estado_reposo)
 
     def _seleccionar_primero(self, tipo: str) -> None:
@@ -403,6 +419,12 @@ class SoulVozApp:
             self.armado_hasta = 0.0
             self.dormido = True
             self._estado_reposo()
+            return True
+
+        # Lo último visto en Netflix ("Seguir viendo")
+        if ULTIMO_NETFLIX_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._ui(self._ultimo_netflix)
             return True
 
         # Búsqueda libre: esperamos a es_final para que termine de dictar toda la consulta
