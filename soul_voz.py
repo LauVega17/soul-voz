@@ -6,6 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
+
+# Evita que Kaldi/OpenBLAS saturen los 2 núcleos de CPUs viejas (ej. Athlon X2)
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+sys.dont_write_bytecode = True
+
 import threading
 import time
 import tkinter as tk
@@ -34,7 +40,7 @@ MODEL_NAME = "vosk-model-small-es-0.42"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
 
 SAMPLE_RATE = 16000
-BLOCK_SIZE = 2400  # 150 ms por bloque: respuesta más rápida
+BLOCK_SIZE = 4000  # 250 ms: buen equilibrio entre velocidad y bajo CPU en dual-core
 BRIDGE_PORT = 8765
 
 WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
@@ -476,6 +482,7 @@ class SoulVozApp:
         model_dir = ruta_modelo()
         if model_dir.exists():
             self._ui(lambda: self.barra.pack_forget())
+            self._set_estado("💿 Cargando modelo desde disco...", "En HDD viejo puede tardar unos segundos", "#38BDF8")
             return Model(str(model_dir))
 
         zip_path = model_dir.parent / f"{MODEL_NAME}.zip"
@@ -723,8 +730,8 @@ class SoulVozApp:
             self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8")
             rec_cmd = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(GRAMATICA, ensure_ascii=False))
             rec_cmd.SetWords(False)
-            rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
-            rec_libre.SetWords(False)
+            # Lazy: solo se crea si se usa búsqueda libre para ahorrar RAM/CPU al inicio
+            rec_libre = None
 
             def audio_callback(indata, _frames, _time_info, _status):
                 if not self.pausado and not self.cerrando:
@@ -746,16 +753,21 @@ class SoulVozApp:
                     except queue.Empty:
                         if self.busqueda_pendiente and time.monotonic() > self.busqueda_pendiente[1]:
                             self.busqueda_pendiente = None
-                            rec_libre.Reset()
+                            if rec_libre:
+                                rec_libre.Reset()
                             self._estado_reposo()
                         continue
 
                     if self.busqueda_pendiente:
                         if time.monotonic() > self.busqueda_pendiente[1]:
                             self.busqueda_pendiente = None
-                            rec_libre.Reset()
+                            if rec_libre:
+                                rec_libre.Reset()
                             self._estado_reposo()
                             continue
+                        if rec_libre is None:
+                            rec_libre = KaldiRecognizer(model, SAMPLE_RATE)
+                            rec_libre.SetWords(False)
                         if rec_libre.AcceptWaveform(data):
                             res = json.loads(rec_libre.Result())
                             if self._procesar_busqueda_libre(res.get("text", ""), es_final=True):
@@ -768,13 +780,14 @@ class SoulVozApp:
 
                     if rec_cmd.AcceptWaveform(data):
                         res = json.loads(rec_cmd.Result())
-                        if self._procesar(res.get("text", ""), es_final=True):
+                        if self._procesar(res.get("text", ""), es_final=True) and rec_libre:
                             rec_libre.Reset()
-                    else:
+                    elif not self.dormido:
                         parcial = json.loads(rec_cmd.PartialResult()).get("partial", "")
                         if parcial and self._procesar(parcial, es_final=False):
                             rec_cmd.Reset()
-                            rec_libre.Reset()
+                            if rec_libre:
+                                rec_libre.Reset()
         except Exception as exc:
             self._ui(lambda: self.barra.pack_forget())
             self._set_estado("❌ Error al iniciar", str(exc), "#F87171")
