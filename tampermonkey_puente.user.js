@@ -199,11 +199,20 @@
       if (host.includes('youtube.com')) {
         clickConEspera(['.ytp-next-button'], 3);
       } else if (host.includes('netflix.com')) {
-        clickConEspera([
-          '[data-uia="next-episode-seamless-button"]',
-          '[data-uia="control-next"]',
-          'button[aria-label*="Siguiente"]',
-        ], 5);
+        // Cuando está reproduciendo sin mover el mouse (.inactive), Netflix oculta los controles
+        const player = document.querySelector('[data-uia="player"], .watch-video, video');
+        if (player) {
+          player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
+        }
+        setTimeout(() => {
+          clickConEspera([
+            '[data-uia="next-episode-seamless-button"]',
+            '[data-uia="control-next"]',
+            '[data-uia="control-next-episode"]',
+            'button[aria-label*="Siguiente episodio"]',
+            'button[aria-label*="Siguiente"]',
+          ], 8);
+        }, 180);
       } else if (host.includes('disneyplus.com') || host.includes('max.com') || host.includes('primevideo.com')) {
         clickConEspera(['button[aria-label*="Siguiente"]', 'button[aria-label*="Next"]', '[data-testid*="next"]'], 5);
       }
