@@ -1,30 +1,109 @@
-# Soul Voz
+<div align="center">
+  <img src="soul.png" alt="Soul Voz Logo" width="96" />
+  <h1>Soul Voz</h1>
+  <p>
+    <strong>Control por voz 100% local, offline y ultraliviano para Windows.</strong><br/>
+    Pensado para manejar YouTube, Netflix, DIRECTV GO, Google, pestañas y volumen desde lejos, incluso en PCs antiguas.
+  </p>
 
-Control por voz local, liviano y offline para Windows usando Vosk.
+  ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+  ![Vosk](https://img.shields.io/badge/Motor-Vosk_Offline-0EA5E9)
+  ![Windows](https://img.shields.io/badge/OS-Windows_10%2F11-0078D6?logo=windows&logoColor=white)
+  ![License](https://img.shields.io/badge/License-MIT-22C55E)
+</div>
 
-## Comandos
-### Sitios y Búsqueda
-- **"Soul, todo lo de gran hermano"** → Abre DIRECTV GO y YouTube (búsqueda de Gran Hermano).
-- **"Soul, gran hermano"** / **"Soul, netflix"** / **"Soul, youtube"** / **"Soul, inicio"** → Abre el sitio en Chrome (sin duplicar si ya está abierto en la ventana activa).
-- **"Soul, busca en youtube / google / netflix \<lo que quieras\>"** → Busca directamente en esa plataforma.
-- **"Soul, pon lo último que vi en netflix"** → Abre/continúa el primer título de "Seguir viendo" en Netflix (requiere `tampermonkey_puente.user.js`).
-- **"Soul, selecciona el primer video / serie / película / enlace"** → Abre el primer resultado en YouTube, Netflix o Google.
+---
 
-### Video, Pestañas y Navegación
-- **"Soul, pausa" / "play" / "pantalla completa" / "mute"** → Controla el reproductor activo.
-- **"Soul, adelantá" / "retrocedé" / "siguiente episodio / video"** → Avanza, retrocede 10s o pasa al siguiente.
-- **"Soul, bajá" / "subí" / "atrás"** → Scroll o volver a la página anterior.
-- **"scrolea para abajo" / "scrolea para arriba"** → Hace scroll lento continuo (funciona sin decir "Soul"); decí **"para"** o **"detente"** para frenarlo.
-- **"Soul, selecciona la primera / segunda / ... / última pestaña"** → Muestra esa pestaña en el navegador visible.
-- **"Soul, cierra la pestaña"** / **"cierra la primera pestaña"** → Cierra la pestaña actual o la indicada.
+## ✨ Características principales
 
-### PC y Sistema
-- **"sube / baja el volumen [un X por ciento] [de mi pc / del video]"** → Ajusta el volumen del video o de Windows (funciona con o sin decir "Soul").
-- **"Soul, apagá la compu en X minutos"** / **"Soul, cancelá el apagado"** → Programa o cancela el apagado de Windows.
-- **"Soul, dormir"** / **"Soul, despertar"** → Pausa y reactiva la escucha por voz.
-- Podés editar o agregar sitios propios desde **`comandos.json`** (botón **📝 Comandos** en la app).
+- **100% Offline y privado:** Reconocimiento de voz local con [Vosk](https://alphacephei.com/vosk/) (`vosk-model-small-es-0.42`, ~40 MB) sin depender de la nube.
+- **Optimizado para hardware modesto:** Probado y ajustado para procesadores dual-core antiguos (como **AMD Athlon II X2 245**) y discos mecánicos (**HDD**), usando gramática cerrada de bajo consumo y un solo hilo de inferencia (`OMP_NUM_THREADS=1`).
+- **Detección desde lejos (AGC):** Amplificación automática en tiempo real para captar comandos hablados a distancia.
+- **Listo para usar sin instalar Python:** Compilable en un paquete portable (`SoulVoz.exe`) que descarga automáticamente el modelo de voz la primera vez con barra de progreso.
+- **Comandos editables (`comandos.json`):** Agregá o modificá sitios y accesos directos sin tocar el código ni recompilar.
+- **Puente opcional con Chrome (Tampermonkey):** Permite interactuar directamente con reproductores, perfiles y resultados dentro de las páginas web.
 
-## Usar en otra PC sin Python
-1. En una PC con Python, ejecutá `compilar_exe.bat` (genera `dist\SoulVoz.zip`).
-2. Descomprimí en la otra PC y abrí **`SoulVoz.exe`**.
-3. *(Opcional)* Pegá `tampermonkey_puente.user.js` en Tampermonkey para el control dentro de YouTube, Netflix, Google y DGO.
+---
+
+## 📸 Capturas
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="assets/soulCaptura1.jpg" alt="Sitios y Búsqueda" width="270"/><br/><sub><b>Sitios y Búsqueda</b></sub></td>
+      <td align="center"><img src="assets/soulCaptura2.jpg" alt="Video y Pestañas" width="270"/><br/><sub><b>Video y Pestañas</b></sub></td>
+      <td align="center"><img src="assets/soulCaptura3.jpg" alt="PC y Sistema" width="270"/><br/><sub><b>PC y Sistema</b></sub></td>
+    </tr>
+  </table>
+</div>
+
+---
+
+## 🎙️ Comandos de voz
+
+### 📺 Sitios y Búsqueda
+| Comando | Acción |
+| :--- | :--- |
+| `"Soul, todo lo de gran hermano"` | Abre DIRECTV GO y búsqueda de Gran Hermano en YouTube |
+| `"Soul, gran hermano"` / `"netflix"` / `"youtube"` / `"inicio"` | Abre el sitio en Google Chrome (sin duplicar si ya está visible) |
+| `"Soul, busca en youtube / google / netflix <texto>"` | Busca directamente lo que dictes en esa plataforma |
+| `"Soul, pon lo último que vi en netflix"` | Continúa el primer título de *Seguir viendo* en Netflix *(requiere puente)* |
+| `"Soul, selecciona el primer perfil / segundo / tercer perfil"` | Elige el perfil en la pantalla de *¿Quién está viendo?* de Netflix *(requiere puente)* |
+| `"Soul, selecciona el primer video / serie / enlace"` | Abre el primer resultado en YouTube, Netflix o Google |
+
+### 🎬 Video, Pestañas y Navegación
+| Comando | Acción |
+| :--- | :--- |
+| `"Soul, pausa"` / `"play"` / `"pantalla completa"` / `"mute"` | Controla el reproductor de video activo |
+| `"Soul, adelantá"` / `"retrocedé"` / `"siguiente episodio"` | Avanza o retrocede 10s, o pasa al siguiente video/episodio |
+| `"scrolea para abajo"` / `"scrolea para arriba"` *(sin decir Soul)* | Scroll lento y continuo hasta que digas `"para"` o `"detente"` |
+| `"Soul, bajá"` / `"subí"` / `"atrás"` | Scroll puntual o volver a la página anterior |
+| `"Soul, selecciona la primera / segunda / ... / última pestaña"` | Cambia a esa pestaña en el navegador visible en pantalla |
+| `"Soul, cierra la pestaña"` / `"cierra la primera pestaña"` | Cierra la pestaña actual o la indicada |
+
+### ⚙️ PC y Sistema
+| Comando | Acción |
+| :--- | :--- |
+| `"sube / baja el volumen [un X por ciento]"` *(sin decir Soul)* | Ajusta el volumen del video activo (o de Windows si no hay puente) |
+| `"sube / baja el volumen [un X por ciento] de mi pc"` | Ajusta directamente el volumen maestro de Windows |
+| `"Soul, apagá la compu en X minutos"` / `"cancelá el apagado"` | Programa o anula el apagado automático de Windows |
+| `"Soul, dormir"` / `"Soul, despertar"` | Pausa y reactiva la escucha de comandos |
+
+---
+
+## 🚀 Instalación y uso
+
+### Opción 1: PC sin Python (Recomendada)
+1. Descargá **`SoulVoz.zip`** desde la sección [**Releases**](../../releases) de este repositorio.
+2. Descomprimí la carpeta en cualquier lugar de tu PC y abrí **`SoulVoz.exe`**.
+3. La primera vez descargará automáticamente el modelo de voz en español (~40 MB) y te avisará con **`✅ Listo — Escuchando`**.
+
+### Opción 2: Con Python (Desarrollo / Compilar `.exe`)
+```powershell
+git clone https://github.com/TU_USUARIO/soul-voz.git
+cd soul-voz
+```
+- **Para ejecutar directo:** Hacé doble clic en `iniciar.bat`.
+- **Para compilar `SoulVoz.exe` y `dist\SoulVoz.zip`:** Hacé doble clic en `compilar_exe.bat`.
+
+### 🧩 Puente opcional para navegador (Tampermonkey)
+Para habilitar las acciones **dentro de las páginas web** (clic en primer video/enlace, *Seguir viendo* y perfiles de Netflix, volumen del `<video>`, scroll continuo):
+1. Instalá la extensión **Tampermonkey** en Google Chrome.
+2. Creá un nuevo script y pegá el contenido de [`tampermonkey_puente.user.js`](tampermonkey_puente.user.js).
+3. Guardá (`Ctrl + S`) y recargá tus pestañas abiertas.
+
+---
+
+## 📁 Estructura del proyecto
+
+```text
+soul-voz/
+├── soul_voz.py                  # Aplicación principal (UI Tkinter + motor Vosk + puente HTTP)
+├── tampermonkey_puente.user.js  # Userscript compañero para Chrome
+├── generar_logo.py              # Generador procedural de soul.png y soul.ico
+├── iniciar.bat                  # Crea .venv, instala dependencias y ejecuta la app
+├── compilar_exe.bat             # Compila el ejecutable portable y genera dist/SoulVoz.zip
+├── requirements.txt             # Dependencias Python (vosk, sounddevice)
+├── assets/                      # Capturas de pantalla para documentación
+└── LICENSE                      # Licencia MIT
+```
