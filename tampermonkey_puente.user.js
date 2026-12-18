@@ -24,19 +24,20 @@
   'use strict';
   if (window.top !== window.self) return;
 
-  const clickConEspera = (selectores, intentos = 20) => {
+  const clickConEspera = (selectores, intentos = 20, onClicked = null) => {
     for (const sel of selectores) {
       const lista = document.querySelectorAll(sel);
       for (const el of lista) {
         const rect = el.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           el.click();
+          if (onClicked) onClicked(el);
           return;
         }
       }
     }
     if (intentos > 0) {
-      setTimeout(() => clickConEspera(selectores, intentos - 1), 400);
+      setTimeout(() => clickConEspera(selectores, intentos - 1, onClicked), 400);
     }
   };
 
@@ -49,11 +50,47 @@
   };
 
   const despertarPlayerNetflix = cb => {
-    const player = document.querySelector('[data-uia="player"], .watch-video, video');
-    if (player) {
-      player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
+    const targets = [
+      document.querySelector('[data-uia="player"]'),
+      document.querySelector('.watch-video'),
+      document.querySelector('video'),
+      document.body,
+    ].filter(Boolean);
+    const enviarMov = (x, y) => {
+      for (const t of targets) {
+        for (const tipo of ['pointermove', 'mousemove']) {
+          t.dispatchEvent(new MouseEvent(tipo, {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: x,
+            clientY: y,
+          }));
+        }
+      }
+    };
+    enviarMov(280, 280);
+    setTimeout(() => enviarMov(340, 320), 60);
+    setTimeout(cb, 260);
+  };
+
+  const buscarItemsEpisodioNetflix = () => {
+    const visibles = els => [...els].filter(el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    let items = visibles(document.querySelectorAll(
+      '[data-uia^="episode-item"], [data-uia="episode-list"] li, .episode-list li, [data-uia*="episode-selector"] li'
+    ));
+    if (!items.length) {
+      const panel = document.querySelector('[data-uia*="episode"], [role="dialog"], .watch-video--selector');
+      if (panel) {
+        items = visibles(panel.querySelectorAll('li, [role="button"], button, a')).filter(el =>
+          /^\s*\d{1,3}[\.\s:-]/.test((el.innerText || '').trim())
+        );
+      }
     }
-    setTimeout(cb, 180);
+    return items;
   };
 
   const abrirEpisodioNetflix = (numero, delta = 0) => {
@@ -62,29 +99,44 @@
         '[data-uia="control-episodes"]',
         'button[aria-label*="Episodios"]',
         'button[aria-label*="Episodes"]',
-      ], 6);
-      setTimeout(() => {
-        const items = [...document.querySelectorAll(
-          '[data-uia^="episode-item"], [data-uia="episode-list"] li, .episode-list li, [data-uia*="episode-selector"] li'
-        )].filter(el => {
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height > 0;
-        });
-        if (!items.length) return;
-        let targetIdx = numero != null ? numero - 1 : -1;
-        if (targetIdx < 0 && delta !== 0) {
-          const curIdx = items.findIndex(el =>
-            el.matches('.current, [aria-current="true"]') ||
-            el.querySelector('.current, [aria-current="true"], [data-uia*="playing"]') ||
-            /current|selected|active/i.test(el.className || '')
-          );
-          if (curIdx >= 0) targetIdx = curIdx + delta;
-        }
-        const target = items[targetIdx];
-        if (!target) return;
-        const btn = target.querySelector('a, button, [role="button"]') || target;
-        btn.click();
-      }, 450);
+      ], 8, () => {
+        const esperarLista = (intentos = 12) => {
+          const items = buscarItemsEpisodioNetflix();
+          if (!items.length) {
+            if (intentos > 0) setTimeout(() => esperarLista(intentos - 1), 250);
+            else console.warn('[SoulPuente] No encontré la lista de episodios en Netflix');
+            return;
+          }
+          let target = null;
+          if (numero != null) {
+            const reNum = new RegExp(`^\\s*${numero}(?:[\\.\\s:-]|$)`);
+            target = items.find(el => reNum.test((el.innerText || '').trim())) || items[numero - 1];
+          } else if (delta !== 0) {
+            const curIdx = items.findIndex(el =>
+              el.matches('.current, [aria-current="true"]') ||
+              el.querySelector('.current, [aria-current="true"], [data-uia*="playing"]') ||
+              /current|selected|active/i.test(el.className || '')
+            );
+            if (curIdx >= 0) target = items[curIdx + delta];
+          }
+          if (!target) {
+            console.warn('[SoulPuente] No encontré el episodio pedido entre', items.length, 'ítems');
+            return;
+          }
+          target.scrollIntoView({ block: 'center' });
+          const btn = target.querySelector('a[href*="/watch/"], [data-uia*="play"], button[aria-label*="Reproducir"], button[aria-label*="Play"]')
+            || target.querySelector('a, button, [role="button"]')
+            || target;
+          console.log('[SoulPuente] Click episodio:', target.innerText.trim().slice(0, 40));
+          btn.click();
+          // En Netflix, si el episodio estaba colapsado, el 1er clic lo expande y muestra el botón Play
+          setTimeout(() => {
+            const playInterno = target.querySelector('a[href*="/watch/"], [data-uia*="play"], button[aria-label*="Reproducir"], button[aria-label*="Play"]');
+            if (playInterno && playInterno !== btn) playInterno.click();
+          }, 280);
+        };
+        setTimeout(() => esperarLista(), 250);
+      });
     });
   };
 
