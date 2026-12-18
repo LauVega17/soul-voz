@@ -6,11 +6,10 @@ Control por voz local, liviano y offline para Windows usando Vosk.
 - **"Soul, todo lo de gran hermano"** → Abre DIRECTV GO y YouTube (búsqueda de Gran Hermano).
 - **"Soul, gran hermano"** → Abre DIRECTV GO.
 - **"Soul, netflix"** / **"Soul, youtube"** / **"Soul, inicio"** → Abre el sitio correspondiente (sin duplicar si ya está abierto en la ventana activa).
-- **"Soul, busca en youtube \<lo que quieras\>"** → Busca directamente en YouTube.
-- **"Soul, busca en google \<lo que quieras\>"** → Busca directamente en Google.
-- **"Soul, busca en netflix \<lo que quieras\>"** → Busca directamente en Netflix.
+- **"Soul, busca en youtube / google / netflix"** → Activá la búsqueda y decí lo que quieras buscar.
 - **"Soul, pon lo último que vi en netflix"** → Abre/continúa el primer título de "Seguir viendo" en Netflix (requiere `tampermonkey_puente.user.js`).
 - **"Soul, selecciona el primer video / serie / película / enlace"** → Abre el primer resultado en YouTube, Netflix o Google (con `tampermonkey_puente.user.js` en la pestaña activa, o fallback automático en búsquedas de YouTube).
+- **"Soul, subeme el volumen" / "Soul, bajame el volumen"** → Sube o baja el volumen de Windows.
 - **"Soul, dormir"** / **"Soul, despertar"** → Pausa y reactiva la escucha por voz.
 
 ## Usar en otra PC sin Python
