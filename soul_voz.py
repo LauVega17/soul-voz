@@ -81,7 +81,9 @@ WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
 BUSCAR_EN_RE = re.compile(rf"\bbusc(?:a(?:r|me)?|o)\s+(?:en\s+)?({PLATAFORMAS_PAT})(?:\s+(.*))?$")
 BUSCAR_X_EN_RE = re.compile(rf"\bbusc(?:a(?:r|me)?|o)\s+(.+?)\s+en\s+({PLATAFORMAS_PAT})\b")
 ESCRIBI_RE = re.compile(r"\b(?:escrib[ieí]|dicta(?:r)?|texto)\b(?:\s+(.*))?$")
-ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
+ULTIMO_NETFLIX_RE = re.compile(
+    r"\b(?:lo\s+)?ultimo\s+que\s+(?:vi|mi)\b|\bultimo\b.*\bnetflix\b|\bseguir\s+viendo\b"
+)
 VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolumen\b|\bvolumen\s+(?:arriba|mas|alto)\b")
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
 PORCENTAJE_RE = re.compile(r"\b(?:un|al|en)?\s*([a-z0-9\s]+?)\s+por\s*ciento\b")
@@ -269,7 +271,9 @@ class SoulVozApp:
         self.recargar_modelo = threading.Event()
         self.armado_hasta = 0.0
         self.busqueda_pendiente: tuple[str, float] | None = None
+        self._ultimo_parcial_busq: tuple[str, float] = ("", 0.0)
         self.dictado_pendiente: float = 0.0
+        self._ultimo_parcial_dict: tuple[str, float] = ("", 0.0)
         self.ultima_busqueda_yt: str | None = None
         self.accion_pendiente: dict | None = None
         self.accion_lock = threading.Lock()
@@ -755,25 +759,31 @@ class SoulVozApp:
         self._enviar_puente_con_fallback({"accion": tipo}, fb)
 
     def _procesar_busqueda_libre(self, texto: str, es_final: bool) -> bool:
-        consulta = texto.strip().lower()
+        consulta = texto.replace("[unk]", "").strip().lower()
         if not consulta:
             return False
         plataforma, _ = self.busqueda_pendiente
         if not es_final:
+            if consulta != self._ultimo_parcial_busq[0]:
+                self._ultimo_parcial_busq = (consulta, time.monotonic())
             self._set_estado(f"🔍 Buscando en {plataforma.title()}...", consulta, "#FACC15")
             return False
         self.busqueda_pendiente = None
+        self._ultimo_parcial_busq = ("", 0.0)
         self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
         return True
 
     def _procesar_dictado(self, texto: str, es_final: bool) -> bool:
-        t = texto.strip()
+        t = texto.replace("[unk]", "").strip()
         if not t:
             return False
         if not es_final:
+            if t != self._ultimo_parcial_dict[0]:
+                self._ultimo_parcial_dict = (t, time.monotonic())
             self._set_estado("✍ Dictando...", t, "#FACC15")
             return False
         self.dictado_pendiente = 0.0
+        self._ultimo_parcial_dict = ("", 0.0)
         self._set_estado("✍ Texto escrito", t, "#4ADE80")
         self._ui(lambda s=t: (pegar_texto(self.root, s + " "), self.root.after(1500, self._estado_reposo)))
         return True
@@ -945,20 +955,18 @@ class SoulVozApp:
 
         if ADELANTA_RE.search(orden):
             self.armado_hasta = 0.0
-            self._set_estado("⏩ Adelantando 10s", "", "#4ADE80")
-            self._ui(lambda: self._enviar_puente_con_fallback(
-                {"accion": "seek", "delta": 10},
-                lambda: (enfocar_navegador_visible() and pulsar_tecla(0x27)),
-            ))
+            if enfocar_navegador_visible():
+                pulsar_tecla(0x27)  # Flecha derecha nativa (evita error DRM M7375 en Netflix)
+                self._set_estado("⏩ Adelantando", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1200, self._estado_reposo))
             return True
 
         if RETROCEDE_RE.search(orden):
             self.armado_hasta = 0.0
-            self._set_estado("⏪ Retrocediendo 10s", "", "#4ADE80")
-            self._ui(lambda: self._enviar_puente_con_fallback(
-                {"accion": "seek", "delta": -10},
-                lambda: (enfocar_navegador_visible() and pulsar_tecla(0x25)),
-            ))
+            if enfocar_navegador_visible():
+                pulsar_tecla(0x25)  # Flecha izquierda nativa (evita error DRM M7375 en Netflix)
+                self._set_estado("⏪ Retrocediendo", "", "#4ADE80")
+            self._ui(lambda: self.root.after(1200, self._estado_reposo))
             return True
 
         if SIGUIENTE_RE.search(orden):
@@ -1174,11 +1182,23 @@ class SoulVozApp:
                                     buffer_frase.clear()
                             else:
                                 parcial = json.loads(rec_libre.PartialResult()).get("partial", "")
+                                ahora = time.monotonic()
                                 if parcial:
                                     if self.busqueda_pendiente:
                                         self._procesar_busqueda_libre(parcial, False)
                                     else:
                                         self._procesar_dictado(parcial, False)
+                                # Si el parcial dejó de cambiar por 1.2s (ej. ruido de fondo), ejecutamos ya
+                                if self.busqueda_pendiente and self._ultimo_parcial_busq[0] and (ahora - self._ultimo_parcial_busq[1] > 1.2):
+                                    if self._procesar_busqueda_libre(self._ultimo_parcial_busq[0], True):
+                                        rec_libre.Reset()
+                                        rec_cmd.Reset()
+                                        buffer_frase.clear()
+                                elif self.dictado_pendiente and self._ultimo_parcial_dict[0] and (ahora - self._ultimo_parcial_dict[1] > 1.2):
+                                    if self._procesar_dictado(self._ultimo_parcial_dict[0], True):
+                                        rec_libre.Reset()
+                                        rec_cmd.Reset()
+                                        buffer_frase.clear()
                             continue
 
                         buffer_frase.append(data)

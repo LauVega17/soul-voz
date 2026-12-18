@@ -141,7 +141,7 @@
       else v.pause();
     } else if (accion === 'mute' && v) {
       v.muted = !v.muted;
-    } else if (accion === 'seek' && v) {
+    } else if (accion === 'seek' && v && !host.includes('netflix.com')) {
       v.currentTime = Math.max(0, v.currentTime + (data.delta || 0));
     } else if (accion === 'siguiente') {
       if (host.includes('youtube.com')) {

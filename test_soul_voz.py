@@ -16,7 +16,9 @@ def crear_app_prueba():
     app.scrolleando = False
     app.armado_hasta = 0.0
     app.busqueda_pendiente = None
+    app._ultimo_parcial_busq = ("", 0.0)
     app.dictado_pendiente = 0.0
+    app._ultimo_parcial_dict = ("", 0.0)
     app.ultima_busqueda_yt = None
     app.accion_pendiente = None
     app.accion_lock = threading.Lock()
@@ -55,6 +57,12 @@ class TestSoulVoz(unittest.TestCase):
         app = crear_app_prueba()
         self.assertTrue(app._procesar("soul todo eran gran hermano", True))
         self.assertIn(("abrir", "Todo lo de Gran Hermano"), app.eventos)
+
+    def test_ultimo_netflix_variantes(self):
+        app = crear_app_prueba()
+        with patch.object(app, "_ultimo_netflix") as mock_ult:
+            self.assertTrue(app._procesar("soul pon lo ultimo de netflix", True))
+            mock_ult.assert_called_once()
 
     def test_seleccionar_primer_video_inmediato(self):
         app = crear_app_prueba()
