@@ -112,7 +112,7 @@ SCROLL_BAJA_RE = re.compile(r"\b(?:baja(?:r)?|abajo)\b")
 SCROLL_SUBE_RE = re.compile(r"\b(?:sub[ieí](?:r)?|arriba)\b")
 SCROLL_CONT_ABAJO_RE = re.compile(r"\b(?:e?scrol+ea(?:r)?|desliza(?:r)?)\s+(?:para\s+|hacia\s+)?abajo\b")
 SCROLL_CONT_ARRIBA_RE = re.compile(r"\b(?:e?scrol+ea(?:r)?|desliza(?:r)?)\s+(?:para\s+|hacia\s+)?arriba\b")
-PARAR_SCROLL_RE = re.compile(r"\b(?:para(?:r)?|deten(?:te|er)?)\b")
+PARAR_SCROLL_RE = re.compile(r"\b(?:para(?:r)?(?!\s+(?:abajo|arriba))|deten(?:te|er)?)\b")
 APAGAR_RE = re.compile(r"\bapaga(?:r)?\s+(?:la\s+)?(?:compu|computadora|pc)\b")
 CANCELAR_APAGADO_RE = re.compile(r"\bcancela(?:r)?\s+(?:el\s+)?apagado\b")
 LUPA_RE = re.compile(r"\b(?:abre\s+|abrir\s+)?(?:la\s+)?lupa\b")
@@ -837,15 +837,6 @@ class SoulVozApp:
             self._estado_reposo()
             return True
 
-        if PARAR_SCROLL_RE.search(orden):
-            if not self.scrolleando and sin_wake and not es_final:
-                return False
-            self.armado_hasta = 0.0
-            self.scrolleando = False
-            self._set_estado("⏹ Scroll detenido", "", "#4ADE80")
-            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_stop"}))
-            return True
-
         if SCROLL_CONT_ABAJO_RE.search(orden):
             if not es_final:
                 return False
@@ -862,6 +853,15 @@ class SoulVozApp:
             self.scrolleando = True
             self._set_estado("⬆ Scroleando hacia arriba...", 'Decí "para" o "detente" para frenar', "#38BDF8")
             self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_start", "dir": -1}))
+            return True
+
+        if PARAR_SCROLL_RE.search(orden):
+            if not self.scrolleando and sin_wake and not es_final:
+                return False
+            self.armado_hasta = 0.0
+            self.scrolleando = False
+            self._set_estado("⏹ Scroll detenido", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_stop"}))
             return True
 
         if CANCELAR_APAGADO_RE.search(orden):
