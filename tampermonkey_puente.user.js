@@ -62,7 +62,6 @@
           t.dispatchEvent(new MouseEvent(tipo, {
             bubbles: true,
             cancelable: true,
-            view: window,
             clientX: x,
             clientY: y,
           }));
