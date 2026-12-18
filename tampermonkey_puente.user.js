@@ -97,14 +97,17 @@
           'li.profile .profile-icon',
           // Fallback genérico: botones/enlaces con avatar o imagen dentro de la pantalla principal
           '#appMountPoint ul li a, #appMountPoint ul li button, #appMountPoint [role="list"] a, #appMountPoint [role="list"] button',
+          // Último recurso: cualquier tarjeta/botón grande visible (avatares de perfil)
+          'a, button, [role="button"]',
         ];
         for (const sel of grupos) {
+          const minDim = sel.startsWith('a, button') ? 65 : 40;
           const visibles = Array.from(document.querySelectorAll(sel)).filter(el => {
             const r = el.getBoundingClientRect();
             const txt = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase();
             return (
-              r.width > 40 &&
-              r.height > 40 &&
+              r.width >= minDim &&
+              r.height >= minDim &&
               !txt.includes('agregar') &&
               !txt.includes('añadir') &&
               !txt.includes('administrar') &&
