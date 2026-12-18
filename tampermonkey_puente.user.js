@@ -80,6 +80,12 @@
       }
     } else if (accion === 'scroll') {
       window.scrollBy({ top: data.delta || 500, behavior: 'smooth' });
+    } else if (accion === 'perfil_netflix' && location.hostname.includes('netflix.com')) {
+      const perfiles = document.querySelectorAll(
+        '.choose-profile .profile a.profile-link, .profile-gate-container .profile a, [data-uia="profile-button"]'
+      );
+      const el = perfiles[(data.indice || 1) - 1];
+      if (el) el.click();
     }
   };
 

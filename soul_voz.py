@@ -71,6 +71,10 @@ PRIMER_VIDEO_RE = re.compile(
     r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+|la\s+)?primer[ao]?\s+(?:video|pelicula|serie|resultado)\b"
 )
 PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
+PERFIL_RE = re.compile(
+    r"\b(?:selecciona(?:r)?|elegi(?:r)?|entra(?:r)?(?:\s+al)?|abre|abrir)?\s*"
+    r"(?:el\s+|al\s+)?(?:(primer|primero|segundo|segunda|tercer|tercero|tercera|\d)\s+)?perfil(?:\s+(\d))?\b"
+)
 
 # Controles multimedia, navegación y apagado
 PAUSA_PLAY_RE = re.compile(r"\b(?:pausa(?:r)?|play|reanuda(?:r)?|segui(?:r)?)\b")
@@ -86,8 +90,10 @@ APAGAR_RE = re.compile(r"\bapaga(?:r)?\s+(?:la\s+)?(?:compu|computadora|pc)\b")
 CANCELAR_APAGADO_RE = re.compile(r"\bcancela(?:r)?\s+(?:el\s+)?apagado\b")
 
 ORDINALES_PESTANA = {
-    "primera": 1, "segunda": 2, "tercera": 3, "cuarta": 4,
-    "quinta": 5, "sexta": 6, "septima": 7, "octava": 8,
+    "primera": 1, "primero": 1, "primer": 1,
+    "segunda": 2, "segundo": 2,
+    "tercera": 3, "tercero": 3, "tercer": 3,
+    "cuarta": 4, "quinta": 5, "sexta": 6, "septima": 7, "octava": 8,
     "novena": 9, "ultima": 9,
 }
 
@@ -111,8 +117,9 @@ GRAMATICA_BASE = [
     "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
     "busca", "buscar", "busco", "buscame", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
     "cierra", "cerrar", "esta",
-    "primer", "primera", "segunda", "tercera", "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
-    "pestana", "video", "pelicula", "serie", "enlace", "link", "resultado",
+    "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
+    "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
+    "pestana", "perfil", "entra", "entrar", "video", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
     "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
@@ -182,7 +189,7 @@ def cargar_comandos() -> tuple[list[dict], list[str]]:
             if f.lower() == "netflix":
                 frases.append(NETFLIX_RE)
             elif "todo" in f.lower() and "gran hermano" in f.lower():
-                frases.append(re.compile(r"todo.*gran hermano"))
+                frases.append(re.compile(r"\btodo\b.*\bhermano\b"))
             else:
                 frases.append(f.lower())
         items = [(it["url"], it.get("titulo", [])) for it in c.get("items", [])]
@@ -988,6 +995,15 @@ class SoulVozApp:
         if PRIMER_ENLACE_RE.search(orden):
             self.armado_hasta = 0.0
             self._ui(lambda: self._seleccionar_primero("primer_enlace"))
+            return True
+
+        pm_perf = PERFIL_RE.search(orden)
+        if pm_perf:
+            val = pm_perf.group(1) or pm_perf.group(2)
+            idx = (int(val) if val.isdigit() else ORDINALES_PESTANA.get(val, 1)) if val else 1
+            self.armado_hasta = 0.0
+            self._set_estado(f"👤 Seleccionando perfil {idx}...", "Netflix", "#4ADE80")
+            self._ui(lambda i=idx: self._enviar_puente_con_fallback({"accion": "perfil_netflix", "indice": i}))
             return True
 
         if es_final:
