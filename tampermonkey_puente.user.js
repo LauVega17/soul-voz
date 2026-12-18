@@ -92,14 +92,24 @@
           '.profiles-gate-container li.profile a',
           '.choose-profile .profile a',
           '[data-uia*="profile-gate"] a',
+          '[data-uia*="profile-card"] a, [data-uia*="profile-card"] button',
           '[data-uia*="profile-button"]',
           'li.profile .profile-icon',
+          // Fallback genérico: botones/enlaces con avatar o imagen dentro de la pantalla principal
+          '#appMountPoint ul li a, #appMountPoint ul li button, #appMountPoint [role="list"] a, #appMountPoint [role="list"] button',
         ];
         for (const sel of grupos) {
           const visibles = Array.from(document.querySelectorAll(sel)).filter(el => {
             const r = el.getBoundingClientRect();
             const txt = (el.innerText || el.getAttribute('aria-label') || '').toLowerCase();
-            return r.width > 0 && r.height > 0 && !txt.includes('agregar') && !txt.includes('añadir') && !txt.includes('administrar');
+            return (
+              r.width > 40 &&
+              r.height > 40 &&
+              !txt.includes('agregar') &&
+              !txt.includes('añadir') &&
+              !txt.includes('administrar') &&
+              !txt.includes('cerrar')
+            );
           });
           if (visibles[idx]) {
             console.log('[SoulPuente] Click perfil', idx + 1, visibles[idx]);
@@ -108,6 +118,7 @@
           }
         }
         if (intentos > 0) setTimeout(() => intentarPerfil(intentos - 1), 350);
+        else console.warn('[SoulPuente] No encontré perfiles en Netflix');
       };
       intentarPerfil();
     } else if (accion === 'vol_video' && v) {
