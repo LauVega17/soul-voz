@@ -47,8 +47,12 @@ BRIDGE_PORT = 8765
 
 WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
 NETFLIX_RE = re.compile(r"\b(?:netflix|ne[tf]?\s*fli[cxks]*)\b")
-BUSCAR_EN_RE = re.compile(r"\bbusca(?:r)?\s+en\s+(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)(?:\s+(.*))?$")
-BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)\b")
+BUSCAR_EN_RE = re.compile(
+    r"\bbusc(?:a(?:r|me)?|o)\s+(?:en\s+)?(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)(?:\s+(.*))?$"
+)
+BUSCAR_X_EN_RE = re.compile(
+    r"\bbusc(?:a(?:r|me)?|o)\s+(.+?)\s+en\s+(youtube|google|netflix|ne[tf]?\s*fli[cxks]*)\b"
+)
 ULTIMO_NETFLIX_RE = re.compile(r"\b(?:lo\s+)?ultimo\s+que\s+vi\b|\bseguir\s+viendo\b")
 VOL_SUBIR_RE = re.compile(r"\b(?:sub[ieí](?:me)?|aumenta(?:r)?|mas)\b.*\bvolumen\b|\bvolumen\s+(?:arriba|mas|alto)\b")
 VOL_BAJAR_RE = re.compile(r"\b(?:baj[ae](?:me)?|disminu[iy](?:e)?|menos)\b.*\bvolumen\b|\bvolumen\s+(?:abajo|menos|bajo)\b")
@@ -90,7 +94,7 @@ GRAMATICA = [
     "sol", "soul", "todo", "lo", "de", "gran", "hermano",
     "pon", "pone", "abrir", "abre", "netflix", "neflix", "net", "flix",
     "youtube", "inicio", "volver", "google", "dormir", "silencio", "despertar",
-    "busca", "buscar", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
+    "busca", "buscar", "busco", "buscame", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
     "cierra", "cerrar", "esta",
     "primer", "primera", "segunda", "tercera", "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
     "pestana", "video", "pelicula", "serie", "enlace", "link", "resultado",
@@ -732,8 +736,8 @@ class SoulVozApp:
             self._ui(self._ultimo_netflix)
             return True
 
-        # Si hay palabras desconocidas al cerrar la frase, re-decodificamos con vocabulario completo
-        if es_final and "[unk]" in orden and recodificar_libre is not None:
+        # Si hay [unk] o la frase es larga (ej. búsqueda), re-decodificamos con vocabulario completo
+        if es_final and recodificar_libre is not None and ("[unk]" in orden or len(orden.split()) >= 3):
             texto_libre = recodificar_libre()
             m_lib = WAKE_RE.search(texto_libre)
             orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
