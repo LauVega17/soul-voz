@@ -34,6 +34,14 @@
     }
   };
 
+  let scrollTimer = null;
+  const detenerScroll = () => {
+    if (scrollTimer) {
+      clearInterval(scrollTimer);
+      scrollTimer = null;
+    }
+  };
+
   const ejecutar = data => {
     const accion = data.accion;
     const v = document.querySelector('video');
@@ -80,6 +88,18 @@
       }
     } else if (accion === 'scroll') {
       window.scrollBy({ top: data.delta || 500, behavior: 'smooth' });
+    } else if (accion === 'scroll_start') {
+      detenerScroll();
+      const paso = (data.dir || 1) * 2;
+      scrollTimer = setInterval(() => {
+        if (document.visibilityState !== 'visible') {
+          detenerScroll();
+          return;
+        }
+        window.scrollBy(0, paso);
+      }, 25);
+    } else if (accion === 'scroll_stop') {
+      detenerScroll();
     } else if (accion === 'perfil_netflix' && location.hostname.includes('netflix.com')) {
       const perfiles = document.querySelectorAll(
         '.choose-profile .profile a.profile-link, .profile-gate-container .profile a, [data-uia="profile-button"]'

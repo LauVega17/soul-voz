@@ -86,6 +86,9 @@ SIGUIENTE_RE = re.compile(r"\bsiguiente\s+(?:video|episodio|capitulo)\b|\bproxim
 ATRAS_RE = re.compile(r"\b(?:volv(?:e|er)\s+)?atras\b")
 SCROLL_BAJA_RE = re.compile(r"\b(?:baja(?:r)?|abajo)\b")
 SCROLL_SUBE_RE = re.compile(r"\b(?:sub[ieí](?:r)?|arriba)\b")
+SCROLL_CONT_ABAJO_RE = re.compile(r"\b(?:e?scrol+ea(?:r)?|desliza(?:r)?)\s+(?:para\s+|hacia\s+)?abajo\b")
+SCROLL_CONT_ARRIBA_RE = re.compile(r"\b(?:e?scrol+ea(?:r)?|desliza(?:r)?)\s+(?:para\s+|hacia\s+)?arriba\b")
+PARAR_SCROLL_RE = re.compile(r"\b(?:para(?:r)?|deten(?:te|er)?)\b")
 APAGAR_RE = re.compile(r"\bapaga(?:r)?\s+(?:la\s+)?(?:compu|computadora|pc)\b")
 CANCELAR_APAGADO_RE = re.compile(r"\bcancela(?:r)?\s+(?:el\s+)?apagado\b")
 
@@ -126,6 +129,7 @@ GRAMATICA_BASE = [
     "pausa", "pausar", "play", "reanuda", "reanudar", "pantalla", "completa",
     "mute", "silenciar", "sonido", "adelanta", "adelantar", "retrocede", "retroceder",
     "siguiente", "proximo", "episodio", "capitulo", "atras", "arriba", "abajo",
+    "scrolea", "escrolea", "scrollea", "scrolear", "para", "detente", "detener",
     "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minutos", "hora",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
     "diez", "once", "doce", "quince", "veinte", "veinticinco",
@@ -429,6 +433,7 @@ class SoulVozApp:
         self.dormido = False
         self.pausado = False
         self.cerrando = False
+        self.scrolleando = False
         self.armado_hasta = 0.0
         self.busqueda_pendiente: tuple[str, float] | None = None
         self.ultima_busqueda_yt: str | None = None
@@ -524,11 +529,11 @@ class SoulVozApp:
             ),
             (
                 "🎬 Video y Pestañas",
-                '• "Soul, pausa"  /  "play"  /  "pantalla completa"\n'
+                '• "Soul, pausa"  /  "play"  /  "pantalla completa"  /  "mute"\n'
                 '• "Soul, adelantá"  /  "retrocedé"  /  "siguiente episodio"\n'
-                '• "Soul, mute"  /  "subeme / bajame el volumen (un 20%)"\n'
-                '• "Soul, selecciona la primera / segunda / última pestaña"\n'
-                '• "Soul, cierra la pestaña"  /  "atrás"  /  "bajá"  /  "subí"',
+                '• "sube / baja el volumen (un 20%)" (sin decir Soul)\n'
+                '• "scrolea para abajo / arriba"  →  "para" / "detente"\n'
+                '• "Soul, selecciona la primera pestaña"  /  "cierra la pestaña"',
             ),
             (
                 "⚙ PC y Sistema",
@@ -810,6 +815,7 @@ class SoulVozApp:
             return False
 
         m = WAKE_RE.search(dicho)
+        sin_wake = False
         if m:
             orden = dicho[m.end():].strip()
             if not orden:
@@ -818,6 +824,21 @@ class SoulVozApp:
                 return False
         elif time.monotonic() < self.armado_hasta:
             orden = dicho
+        elif not self.dormido and (
+            (self.scrolleando and PARAR_SCROLL_RE.search(dicho))
+            or (
+                es_final
+                and (
+                    VOL_SUBIR_RE.search(dicho)
+                    or VOL_BAJAR_RE.search(dicho)
+                    or SCROLL_CONT_ABAJO_RE.search(dicho)
+                    or SCROLL_CONT_ARRIBA_RE.search(dicho)
+                    or PARAR_SCROLL_RE.search(dicho)
+                )
+            )
+        ):
+            orden = dicho
+            sin_wake = True
         else:
             return False
 
@@ -854,6 +875,34 @@ class SoulVozApp:
             subprocess.Popen(["shutdown", "/s", "/t", str(minutos * 60)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._set_estado(f"⏻ Apagado en {minutos} min", 'Decí "Soul, cancelá el apagado" para anular', "#FBBF24")
             self._ui(lambda: self.root.after(3000, self._estado_reposo))
+            return True
+
+        # Detener o iniciar scroll continuo lento (funciona con o sin "Soul")
+        if PARAR_SCROLL_RE.search(orden):
+            if not self.scrolleando and sin_wake and not es_final:
+                return False
+            self.armado_hasta = 0.0
+            self.scrolleando = False
+            self._set_estado("⏹ Scroll detenido", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_stop"}))
+            return True
+
+        if SCROLL_CONT_ABAJO_RE.search(orden):
+            if not es_final:
+                return False
+            self.armado_hasta = 0.0
+            self.scrolleando = True
+            self._set_estado("⬇ Scroleando lento...", 'Decí "para" o "detente" para frenar', "#38BDF8")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_start", "dir": 1}))
+            return True
+
+        if SCROLL_CONT_ARRIBA_RE.search(orden):
+            if not es_final:
+                return False
+            self.armado_hasta = 0.0
+            self.scrolleando = True
+            self._set_estado("⬆ Scroleando hacia arriba...", 'Decí "para" o "detente" para frenar', "#38BDF8")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "scroll_start", "dir": -1}))
             return True
 
         # Control de volumen (antes que scroll baja/subí)

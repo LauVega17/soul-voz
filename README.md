@@ -14,11 +14,12 @@ Control por voz local, liviano y offline para Windows usando Vosk.
 - **"Soul, pausa" / "play" / "pantalla completa" / "mute"** → Controla el reproductor activo.
 - **"Soul, adelantá" / "retrocedé" / "siguiente episodio / video"** → Avanza, retrocede 10s o pasa al siguiente.
 - **"Soul, bajá" / "subí" / "atrás"** → Scroll o volver a la página anterior.
+- **"scrolea para abajo" / "scrolea para arriba"** → Hace scroll lento continuo (funciona sin decir "Soul"); decí **"para"** o **"detente"** para frenarlo.
 - **"Soul, selecciona la primera / segunda / ... / última pestaña"** → Muestra esa pestaña en el navegador visible.
 - **"Soul, cierra la pestaña"** / **"cierra la primera pestaña"** → Cierra la pestaña actual o la indicada.
 
 ### PC y Sistema
-- **"Soul, subeme / bajame el volumen [un X por ciento] [de mi pc / del video]"** → Ajusta el volumen del video o de Windows.
+- **"sube / baja el volumen [un X por ciento] [de mi pc / del video]"** → Ajusta el volumen del video o de Windows (funciona con o sin decir "Soul").
 - **"Soul, apagá la compu en X minutos"** / **"Soul, cancelá el apagado"** → Programa o cancela el apagado de Windows.
 - **"Soul, dormir"** / **"Soul, despertar"** → Pausa y reactiva la escucha por voz.
 - Podés editar o agregar sitios propios desde **`comandos.json`** (botón **📝 Comandos** en la app).
