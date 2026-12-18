@@ -7,9 +7,9 @@ import re
 import subprocess
 import sys
 
-# Evita que Kaldi/OpenBLAS saturen los 2 núcleos de CPUs viejas (ej. Athlon X2)
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+# Usa 2 hilos para responder más rápido (acorde a dual-core como Athlon X2)
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
 sys.dont_write_bytecode = True
 
 import threading
@@ -73,7 +73,7 @@ IDIOMAS = {
 }
 
 SAMPLE_RATE = 16000
-BLOCK_SIZE = 4000  # 250 ms: equilibrio entre velocidad y bajo CPU en dual-core
+BLOCK_SIZE = 2000  # 125 ms: respuesta más rápida al hablar
 BRIDGE_PORT = 8765
 
 PLATAFORMAS_PAT = r"youtube|google|netflix|ne[tf]?\s*fli[cxks]*|disney(?:\s*plus)?|max|hbo|prime(?:\s*video)?|flow|twitch"
@@ -93,9 +93,9 @@ CERRAR_PESTANA_RE = re.compile(
     r"\b(?:cierra|cerrar)\s+(?:(?:la\s+)?(primera|segunda|tercera|cuarta|quinta|sexta|septima|octava|novena|ultima|\d)\s+pestana|(?:esta\s+|la\s+)?pestana)\b"
 )
 PRIMER_VIDEO_RE = re.compile(
-    r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+|la\s+)?primer[ao]?\s+(?:video|pelicula|serie|resultado)\b"
+    r"\bprimer[ao]?\s+(?:videos?|peliculas?|series?|resultados?)\b"
 )
-PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
+PRIMER_ENLACE_RE = re.compile(r"\bprimer[ao]?\s+(?:enlaces?|links?)\b")
 PERFIL_RE = re.compile(
     r"\b(?:selecciona(?:r)?|elegi(?:r)?|entra(?:r)?(?:\s+al)?|abre|abrir)?\s*"
     r"(?:el\s+|al\s+)?(?:(primer|primero|segundo|segunda|tercer|tercero|tercera|\d)\s+)?perfil(?:\s+(\d))?\b"
@@ -149,7 +149,7 @@ GRAMATICA_BASE = [
     "cierra", "cerrar", "esta", "entra", "entrar",
     "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
     "cuarta", "quinta", "sexta", "septima", "octava", "novena", "ultima",
-    "pestana", "perfil", "video", "pelicula", "serie", "enlace", "link", "resultado",
+    "pestana", "perfil", "video", "videos", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subeme", "subi", "baja", "bajame", "volumen", "mi", "computadora", "pc", "del", "el", "la",
     "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
@@ -1004,7 +1004,19 @@ class SoulVozApp:
             self._ui(self._ultimo_netflix)
             return True
 
-        if es_final and recodificar_libre is not None and ("[unk]" in orden or len(orden.split()) >= 3):
+        if PRIMER_VIDEO_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._ui(lambda: self._seleccionar_primero("primer_video"))
+            return True
+
+        if PRIMER_ENLACE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._ui(lambda: self._seleccionar_primero("primer_enlace"))
+            return True
+
+        if es_final and recodificar_libre is not None and (
+            "[unk]" in orden or (len(orden.split()) >= 3 and ("busc" in orden or "escrib" in orden or "dict" in orden))
+        ):
             texto_libre = recodificar_libre()
             m_lib = WAKE_RE.search(texto_libre)
             orden_lib = texto_libre[m_lib.end():].strip() if m_lib else texto_libre
@@ -1039,16 +1051,6 @@ class SoulVozApp:
                 self._set_estado(f"🔍 ¿Qué busco en {plataforma.title()}?", "Decilo ahora...", "#FACC15")
                 return True
             self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
-            return True
-
-        if PRIMER_VIDEO_RE.search(orden):
-            self.armado_hasta = 0.0
-            self._ui(lambda: self._seleccionar_primero("primer_video"))
-            return True
-
-        if PRIMER_ENLACE_RE.search(orden):
-            self.armado_hasta = 0.0
-            self._ui(lambda: self._seleccionar_primero("primer_enlace"))
             return True
 
         pm_perf = PERFIL_RE.search(orden)
@@ -1106,7 +1108,7 @@ class SoulVozApp:
                 )
                 rec_cmd.SetWords(False)
                 rec_libre = None
-                buffer_frase: deque[bytes] = deque(maxlen=24)
+                buffer_frase: deque[bytes] = deque(maxlen=48)  # ~6s con bloques de 125ms
 
                 def decodificar_buffer_libre() -> str:
                     nonlocal rec_libre

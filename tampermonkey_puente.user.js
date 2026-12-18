@@ -55,12 +55,14 @@
     if (accion === 'primer_video') {
       if (host.includes('youtube.com')) {
         clickConEspera([
+          'ytd-video-renderer:not([is-shorts]) a#video-title',
           'ytd-video-renderer a#video-title',
           'ytd-video-renderer a#thumbnail',
           'yt-lockup-view-model a[href*="/watch?v="]',
+          'ytd-rich-item-renderer a#video-title-link',
           'ytd-rich-item-renderer a[href*="/watch?v="]',
           '#contents a[href*="/watch?v="]',
-        ], 8);
+        ], 10);
       } else if (host.includes('netflix.com')) {
         clickConEspera(['[data-uia="search-page"] .title-card a', '.galleryContent .title-card a', '.title-card a'], 8);
       } else if (host.includes('disneyplus.com')) {
@@ -145,5 +147,5 @@
         } catch (_) {}
       },
     });
-  }, 650);
+  }, 350);
 })();
