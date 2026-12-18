@@ -1,0 +1,491 @@
+import ctypes
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import urllib.parse
+import urllib.request
+import webbrowser
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import sounddevice as sd
+from vosk import KaldiRecognizer, Model, SetLogLevel
+
+SetLogLevel(-1)
+
+# Rutas compatibles tanto con Python normal como con PyInstaller (.exe)
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).resolve().parent
+    RES_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
+else:
+    APP_DIR = Path(__file__).resolve().parent
+    RES_DIR = APP_DIR
+
+MODEL_NAME = "vosk-model-small-es-0.42"
+MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
+
+SAMPLE_RATE = 16000
+BLOCK_SIZE = 4000  # 250 ms por bloque
+BRIDGE_PORT = 8765
+
+WAKE_RE = re.compile(r"\b(?:soul|sou|sol)\b")
+BUSCAR_EN_RE = re.compile(r"\bbusca(?:r)?\s+en\s+(youtube|google)\s+(.+)")
+BUSCAR_X_EN_RE = re.compile(r"\bbusca(?:r)?\s+(.+?)\s+en\s+(youtube|google)\b")
+PRIMER_VIDEO_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+video\b")
+PRIMER_ENLACE_RE = re.compile(r"\b(?:selecciona(?:r)?|elegi(?:r)?|abre|abrir)?\s*(?:el\s+)?primer\s+(?:enlace|link)\b")
+
+COMANDOS = [
+    {
+        "nombre": "Todo lo de Gran Hermano",
+        "frases": [re.compile(r"todo.*gran hermano")],
+        "items": [
+            ("https://www.directvgo.com/", ["directv", "dgo"]),
+            ("https://www.youtube.com/results?search_query=gran+hermano+hoy", ["youtube"]),
+        ],
+    },
+    {
+        "nombre": "Gran Hermano (DGO)",
+        "frases": ["gran hermano"],
+        "items": [("https://www.directvgo.com/", ["directv", "dgo"])],
+    },
+    {
+        "nombre": "Netflix",
+        "frases": ["netflix"],
+        "items": [("https://www.netflix.com/browse", ["netflix"])],
+    },
+    {
+        "nombre": "YouTube",
+        "frases": ["youtube"],
+        "items": [("https://www.youtube.com/", ["youtube"])],
+    },
+    {
+        "nombre": "Google",
+        "frases": ["inicio", "volver", "google"],
+        "items": [("https://www.google.com/", ["google"])],
+    },
+]
+
+
+def ruta_modelo() -> Path:
+    """Usa la carpeta del ejecutable si tiene permiso de escritura; si no, AppData."""
+    local = APP_DIR / MODEL_NAME
+    if local.exists():
+        return local
+    try:
+        test = APP_DIR / ".write_test"
+        test.touch()
+        test.unlink()
+        return local
+    except OSError:
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "SoulVoz"
+        base.mkdir(parents=True, exist_ok=True)
+        return base / MODEL_NAME
+
+
+def titulos_ventanas_abiertas() -> list[str]:
+    if sys.platform != "win32":
+        return []
+    user32 = ctypes.windll.user32
+    titulos: list[str] = []
+    enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def callback(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                titulos.append(buf.value.lower())
+        return True
+
+    user32.EnumWindows(enum_proc(callback), 0)
+    return titulos
+
+
+def coincide(orden: str, patron) -> bool:
+    return bool(patron.search(orden)) if isinstance(patron, re.Pattern) else patron in orden
+
+
+def primer_video_youtube(consulta: str) -> str | None:
+    """Fallback sin Tampermonkey: obtiene el primer videoId de la búsqueda en YouTube."""
+    try:
+        url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(consulta)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        html = urllib.request.urlopen(req, timeout=5).read().decode("utf-8", errors="ignore")
+        m = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
+        if m:
+            return f"https://www.youtube.com/watch?v={m.group(1)}"
+    except Exception:
+        pass
+    return None
+
+
+class SoulVozApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title("Soul Voz")
+        self.root.geometry("440x455")
+        self.root.resizable(False, False)
+        self.root.configure(bg="#0F172A")
+
+        ico = RES_DIR / "soul.ico"
+        if ico.exists():
+            try:
+                self.root.iconbitmap(str(ico))
+            except tk.TclError:
+                pass
+
+        self.dormido = False
+        self.pausado = False
+        self.cerrando = False
+        self.armado_hasta = 0.0
+        self.ultima_busqueda_yt: str | None = None
+        self.accion_pendiente: str | None = None
+        self.accion_lock = threading.Lock()
+        self.audio_q: queue.Queue[bytes] = queue.Queue()
+
+        self._construir_ui()
+        self.root.protocol("WM_DELETE_WINDOW", self._al_cerrar)
+        threading.Thread(target=self._iniciar_puente_http, daemon=True).start()
+        threading.Thread(target=self._iniciar_motor, daemon=True).start()
+
+    def _construir_ui(self) -> None:
+        header = tk.Frame(self.root, bg="#0F172A")
+        header.pack(fill="x", padx=22, pady=(18, 10))
+
+        png = RES_DIR / "soul.png"
+        if png.exists():
+            try:
+                self.logo_img = tk.PhotoImage(file=str(png)).subsample(2, 2)
+                tk.Label(header, image=self.logo_img, bg="#0F172A").pack(side="left", padx=(0, 12))
+            except tk.TclError:
+                pass
+
+        titulos = tk.Frame(header, bg="#0F172A")
+        titulos.pack(side="left", fill="x")
+        tk.Label(titulos, text="Soul Voz", font=("Segoe UI", 18, "bold"), fg="#F8FAFC", bg="#0F172A").pack(anchor="w")
+        tk.Label(
+            titulos,
+            text="Control por voz local y liviano",
+            font=("Segoe UI", 9),
+            fg="#94A3B8",
+            bg="#0F172A",
+        ).pack(anchor="w")
+
+        card = tk.Frame(self.root, bg="#1E293B", highlightbackground="#334155", highlightthickness=1)
+        card.pack(fill="x", padx=22, pady=8)
+
+        self.lbl_estado = tk.Label(
+            card,
+            text="⏳ Preparando motor de voz...",
+            font=("Segoe UI", 12, "bold"),
+            fg="#38BDF8",
+            bg="#1E293B",
+            anchor="w",
+        )
+        self.lbl_estado.pack(fill="x", padx=14, pady=(12, 4))
+
+        self.lbl_detalle = tk.Label(
+            card,
+            text="Iniciando...",
+            font=("Segoe UI", 9),
+            fg="#CBD5E1",
+            bg="#1E293B",
+            anchor="w",
+        )
+        self.lbl_detalle.pack(fill="x", padx=14, pady=(0, 10))
+
+        self.barra = ttk.Progressbar(card, mode="determinate", maximum=100)
+        self.barra.pack(fill="x", padx=14, pady=(0, 12))
+
+        guia = tk.Frame(self.root, bg="#1E293B", highlightbackground="#334155", highlightthickness=1)
+        guia.pack(fill="both", expand=True, padx=22, pady=8)
+
+        tk.Label(
+            guia,
+            text='Decí "Soul" seguido de lo que quieras hacer:',
+            font=("Segoe UI", 9, "bold"),
+            fg="#E2E8F0",
+            bg="#1E293B",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(10, 6))
+
+        ejemplos = (
+            '• "Soul, todo lo de gran hermano"  (DGO + YouTube)\n'
+            '• "Soul, gran hermano"  /  "Soul, netflix"  /  "Soul, youtube"\n'
+            '• "Soul, busca en youtube <lo que quieras>"\n'
+            '• "Soul, busca en google <lo que quieras>"\n'
+            '• "Soul, selecciona el primer video" / "primer enlace"\n'
+            '• "Soul, dormir"  /  "Soul, despertar"'
+        )
+        tk.Label(
+            guia,
+            text=ejemplos,
+            font=("Segoe UI", 9),
+            fg="#94A3B8",
+            bg="#1E293B",
+            justify="left",
+            anchor="nw",
+        ).pack(fill="both", expand=True, padx=14, pady=(0, 10))
+
+        self.btn_pausa = tk.Button(
+            self.root,
+            text="⏸  Pausar escucha",
+            font=("Segoe UI", 10, "bold"),
+            fg="#F8FAFC",
+            bg="#334155",
+            activebackground="#475569",
+            activeforeground="#F8FAFC",
+            relief="flat",
+            cursor="hand2",
+            command=self._toggle_pausa,
+            state="disabled",
+        )
+        self.btn_pausa.pack(fill="x", padx=22, pady=(4, 16), ipady=6)
+
+    def _iniciar_puente_http(self) -> None:
+        """Servidor local mínimo para que Tampermonkey pueda clickear el 1er video/enlace."""
+        app = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/accion":
+                    with app.accion_lock:
+                        accion = app.accion_pendiente
+                        app.accion_pendiente = None
+                    body = json.dumps({"accion": accion}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        try:
+            ThreadingHTTPServer(("127.0.0.1", BRIDGE_PORT), Handler).serve_forever()
+        except OSError:
+            pass
+
+    def _ui(self, fn) -> None:
+        if not self.cerrando:
+            self.root.after(0, fn)
+
+    def _set_estado(self, texto: str, detalle: str = "", color: str = "#38BDF8") -> None:
+        def _upd():
+            self.lbl_estado.config(text=texto, fg=color)
+            self.lbl_detalle.config(text=detalle)
+        self._ui(_upd)
+
+    def _toggle_pausa(self) -> None:
+        self.pausado = not self.pausado
+        if self.pausado:
+            self.btn_pausa.config(text="▶  Reanudar escucha", bg="#0284C7")
+            self._set_estado("⏸ Pausado", "Tocá Reanudar para volver a escuchar", "#FBBF24")
+        else:
+            self.btn_pausa.config(text="⏸  Pausar escucha", bg="#334155")
+            self._estado_reposo()
+
+    def _estado_reposo(self) -> None:
+        if self.pausado:
+            return
+        if self.dormido:
+            self._set_estado("😴 Dormido", 'Decí "Soul, despertar" para reactivar', "#94A3B8")
+        else:
+            self._set_estado('✅ Listo — Escuchando ("Soul ...")', "Hablá normalmente cerca del micrófono", "#4ADE80")
+
+    def _asegurar_modelo(self) -> Model:
+        model_dir = ruta_modelo()
+        if model_dir.exists():
+            self._ui(lambda: self.barra.pack_forget())
+            return Model(str(model_dir))
+
+        zip_path = model_dir.parent / f"{MODEL_NAME}.zip"
+        self._set_estado("⬇ Descargando modelo de voz...", "Solo se hace la primera vez (~40 MB)", "#38BDF8")
+
+        def progreso(bloques, tam_bloque, total):
+            if total > 0:
+                pct = min(100, int(bloques * tam_bloque * 100 / total))
+                self._ui(lambda p=pct: (self.barra.config(value=p), self.lbl_detalle.config(text=f"Descargando... {p}%")))
+
+        urllib.request.urlretrieve(MODEL_URL, zip_path, reporthook=progreso)
+        self._set_estado("📦 Instalando modelo...", "Descomprimiendo archivos...", "#38BDF8")
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(model_dir.parent)
+        zip_path.unlink(missing_ok=True)
+        self._ui(lambda: self.barra.pack_forget())
+        return Model(str(model_dir))
+
+    def _abrir_faltantes(self, cmd: dict) -> None:
+        titulos = titulos_ventanas_abiertas()
+        faltantes = [
+            url for url, palabras in cmd["items"]
+            if not any(p in t for t in titulos for p in palabras)
+        ]
+        if not faltantes:
+            self._set_estado("✅ Ya está abierto", cmd["nombre"], "#4ADE80")
+        else:
+            self._set_estado(f"🚀 Abriendo {cmd['nombre']}...", f"{len(faltantes)} pestaña(s)", "#38BDF8")
+            for url in faltantes:
+                webbrowser.open_new_tab(url)
+        self.root.after(2500, self._estado_reposo)
+
+    def _buscar(self, plataforma: str, consulta: str) -> None:
+        q = urllib.parse.quote_plus(consulta)
+        if plataforma == "youtube":
+            self.ultima_busqueda_yt = consulta
+            url = f"https://www.youtube.com/results?search_query={q}"
+            self._set_estado("🔍 Buscando en YouTube...", consulta, "#38BDF8")
+        else:
+            url = f"https://www.google.com/search?q={q}"
+            self._set_estado("🔍 Buscando en Google...", consulta, "#38BDF8")
+        webbrowser.open_new_tab(url)
+        self.root.after(2500, self._estado_reposo)
+
+    def _seleccionar_primero(self, tipo: str) -> None:
+        with self.accion_lock:
+            self.accion_pendiente = tipo
+        etiqueta = "primer video" if tipo == "primer_video" else "primer enlace"
+        self._set_estado(f"👆 Seleccionando {etiqueta}...", "Ejecutando en el navegador", "#38BDF8")
+
+        def verificar_fallback():
+            time.sleep(1.2)
+            with self.accion_lock:
+                sin_consumir = self.accion_pendiente == tipo
+                if sin_consumir:
+                    self.accion_pendiente = None
+            if sin_consumir and tipo == "primer_video" and self.ultima_busqueda_yt:
+                video_url = primer_video_youtube(self.ultima_busqueda_yt)
+                if video_url:
+                    webbrowser.open_new_tab(video_url)
+            self._ui(lambda: self.root.after(1500, self._estado_reposo))
+
+        threading.Thread(target=verificar_fallback, daemon=True).start()
+
+    def _procesar(self, texto: str, es_final: bool) -> bool:
+        dicho = texto.strip().lower()
+        if not dicho or self.pausado:
+            return False
+
+        m = WAKE_RE.search(dicho)
+        if m:
+            orden = dicho[m.end():].strip()
+            if not orden:
+                self.armado_hasta = time.monotonic() + 8.0
+                self._set_estado("👂 Te escucho...", "Decime qué querés hacer", "#FACC15")
+                return False
+        elif time.monotonic() < self.armado_hasta:
+            orden = dicho
+        else:
+            return False
+
+        if "despertar" in orden:
+            self.armado_hasta = 0.0
+            self.dormido = False
+            self._estado_reposo()
+            return True
+
+        if self.dormido:
+            return False
+
+        if "dormir" in orden or "silencio" in orden:
+            self.armado_hasta = 0.0
+            self.dormido = True
+            self._estado_reposo()
+            return True
+
+        # Búsqueda libre: esperamos a es_final para que termine de dictar toda la consulta
+        bm = BUSCAR_EN_RE.search(orden) or BUSCAR_X_EN_RE.search(orden)
+        if bm:
+            if BUSCAR_EN_RE.search(orden):
+                plataforma, consulta = bm.group(1), bm.group(2).strip()
+            else:
+                consulta, plataforma = bm.group(1).strip(), bm.group(2)
+            if not es_final:
+                self._set_estado(f"🔍 Buscando en {plataforma.title()}...", consulta, "#FACC15")
+                return False
+            self.armado_hasta = 0.0
+            self._ui(lambda p=plataforma, c=consulta: self._buscar(p, c))
+            return True
+
+        # Selección de primer video / primer enlace
+        if PRIMER_VIDEO_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._ui(lambda: self._seleccionar_primero("primer_video"))
+            return True
+
+        if PRIMER_ENLACE_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._ui(lambda: self._seleccionar_primero("primer_enlace"))
+            return True
+
+        for cmd in COMANDOS:
+            if any(coincide(orden, f) for f in cmd["frases"]):
+                self.armado_hasta = 0.0
+                self._ui(lambda c=cmd: self._abrir_faltantes(c))
+                return True
+
+        if es_final:
+            self.armado_hasta = 0.0
+            self._set_estado("❓ No entendí", f'Escuché: "{orden}"', "#F87171")
+            self.root.after(2500, self._estado_reposo)
+        return False
+
+    def _iniciar_motor(self) -> None:
+        try:
+            model = self._asegurar_modelo()
+            self._set_estado("⚙ Cargando micrófono...", "Un segundo...", "#38BDF8")
+            # Vocabulario completo para permitir búsquedas libres en YouTube/Google
+            rec = KaldiRecognizer(model, SAMPLE_RATE)
+            rec.SetWords(False)
+
+            def audio_callback(indata, _frames, _time_info, _status):
+                if not self.pausado and not self.cerrando:
+                    self.audio_q.put(bytes(indata))
+
+            with sd.RawInputStream(
+                samplerate=SAMPLE_RATE,
+                blocksize=BLOCK_SIZE,
+                dtype="int16",
+                channels=1,
+                callback=audio_callback,
+            ):
+                self._ui(lambda: self.btn_pausa.config(state="normal"))
+                self._estado_reposo()
+
+                while not self.cerrando:
+                    try:
+                        data = self.audio_q.get(timeout=0.3)
+                    except queue.Empty:
+                        continue
+                    if rec.AcceptWaveform(data):
+                        res = json.loads(rec.Result())
+                        self._procesar(res.get("text", ""), es_final=True)
+                    else:
+                        parcial = json.loads(rec.PartialResult()).get("partial", "")
+                        if parcial and self._procesar(parcial, es_final=False):
+                            rec.Reset()
+        except Exception as exc:
+            self._ui(lambda: self.barra.pack_forget())
+            self._set_estado("❌ Error al iniciar", str(exc), "#F87171")
+
+    def _al_cerrar(self) -> None:
+        self.cerrando = True
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    SoulVozApp(root)
+    root.mainloop()
