@@ -64,7 +64,14 @@
           '#contents a[href*="/watch?v="]',
         ], 10);
       } else if (host.includes('netflix.com')) {
-        clickConEspera(['[data-uia="search-page"] .title-card a', '.galleryContent .title-card a', '.title-card a'], 8);
+        clickConEspera([
+          '[data-uia="search-page"] .title-card a',
+          '.galleryContent .title-card a',
+          '.title-card a',
+          '.title-card-container a',
+          'a[href*="/watch/"]',
+          '[data-uia="search-page"] button',
+        ], 8);
       } else if (host.includes('disneyplus.com')) {
         clickConEspera(['[data-testid="search-results"] a', 'a[href*="/video/"]', 'a[href*="/browse/"]'], 8);
       } else if (host.includes('max.com')) {
@@ -83,6 +90,8 @@
         '[data-list-context="continueWatching"] .title-card a',
         '[data-list-context="continueWatching"] a.slider-refocus',
         '[data-uia="continue-watching"] a',
+        '[data-uia*="continue"] a',
+        '[data-uia*="continue"] button',
       ], 20);
     } else if (accion === 'perfil_netflix' && host.includes('netflix.com')) {
       const idx = Math.max(0, (data.indice || 1) - 1);
