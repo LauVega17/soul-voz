@@ -718,7 +718,7 @@ class SoulVozApp:
             self.accion_pendiente = payload
 
         def verificar():
-            time.sleep(0.85)
+            time.sleep(2.5)
             with self.accion_lock:
                 sin_consumir = self.accion_pendiente == payload
                 if sin_consumir:

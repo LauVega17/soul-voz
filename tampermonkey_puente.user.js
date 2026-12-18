@@ -167,7 +167,12 @@
             console.log('[SoulPuente] Acción recibida:', data);
             ejecutar(data);
           }
-        } catch (_) {}
+        } catch (err) {
+          console.warn('[SoulPuente] Error parseando respuesta:', err);
+        }
+      },
+      onerror: err => {
+        console.warn('[SoulPuente] No conecta con SoulVoz (127.0.0.1:8765):', err);
       },
     });
   }, 350);
