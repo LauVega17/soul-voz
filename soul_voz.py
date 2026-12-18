@@ -686,9 +686,9 @@ class SoulVozApp:
 
     def _amplificar_lejos(self, data: bytes) -> bytes:
         rms = audioop.rms(data, 2)
-        if rms > 70:
-            objetivo = 4500.0
-            deseada = min(8.0, max(1.0, objetivo / rms))
+        if rms > 45:
+            objetivo = 6500.0
+            deseada = min(14.0, max(1.0, objetivo / rms))
             self._ganancia_agc = self._ganancia_agc * 0.5 + deseada * 0.5
         else:
             self._ganancia_agc = max(1.0, self._ganancia_agc * 0.8)
