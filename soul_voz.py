@@ -125,6 +125,10 @@ IR_CAPITULO_RE = re.compile(
     r"\b(?:(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto|septimo|octavo|noveno|decimo)\s+)?"
     r"(?:capitulo|episodio)(?:\s+([a-z0-9 ]+))?\b"
 )
+IR_MINUTO_RE = re.compile(
+    r"\b(?:(?:ve|anda|ir|pon(?:e)?|salta(?:r)?)\s+(?:al\s+|a\s+los\s+)?)?"
+    r"(?:minuto\s+([a-z0-9 ]+)|([a-z0-9 ]+)\s+minutos?)\b"
+)
 OMITIR_INTRO_RE = re.compile(
     r"\b(?:omit[ei](?:r)?|salt(?:a(?:r)?|e)|skip)\s+(?:la\s+|el\s+)?(?:intro(?:duccion)?|resumen)\b"
 )
@@ -184,7 +188,7 @@ GRAMATICA_BASE = [
     "omitir", "omite", "saltar", "salta", "intro", "introduccion", "resumen",
     "desliza", "deslizar", "para", "detente", "detener",
     "lupa", "narrador", "lee", "esto", "llama", "llamar",
-    "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minutos", "hora",
+    "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minuto", "minutos", "hora",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
     "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve",
     "veinte", "veinticinco",
@@ -1015,12 +1019,26 @@ class SoulVozApp:
 
         cap_m = IR_CAPITULO_RE.search(orden)
         if cap_m:
+            if not es_final:
+                return False
             ord_cap, num_txt = cap_m.group(1), cap_m.group(2)
             num_cap = ORDINALES_PESTANA.get(ord_cap) if ord_cap else texto_a_numero(num_txt or "")
             if num_cap is not None:
                 self.armado_hasta = 0.0
-                self._set_estado(f"🎬 Yendo al capítulo {num_cap}", "", "#4ADE80")
+                self._set_estado(f"🎬 Yendo al capítulo {num_cap}", orden, "#4ADE80")
                 self._ui(lambda n=num_cap: self._enviar_puente_con_fallback({"accion": "ir_capitulo", "numero": n}))
+                return True
+
+        min_m = IR_MINUTO_RE.search(orden)
+        if min_m:
+            if not es_final:
+                return False
+            num_txt = min_m.group(1) or min_m.group(2) or ""
+            mins = texto_a_numero(num_txt)
+            if mins is not None:
+                self.armado_hasta = 0.0
+                self._set_estado(f"⏱ Yendo al minuto {mins}", "", "#4ADE80")
+                self._ui(lambda m=mins: self._enviar_puente_con_fallback({"accion": "ir_minuto", "minutos": m, "segundos": m * 60}))
                 return True
 
         if ATRAS_RE.search(orden):

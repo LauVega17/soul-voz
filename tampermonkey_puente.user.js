@@ -386,6 +386,24 @@
       v.muted = !v.muted;
     } else if (accion === 'seek' && v && !host.includes('netflix.com')) {
       v.currentTime = Math.max(0, v.currentTime + (data.delta || 0));
+    } else if (accion === 'ir_minuto' && v) {
+      const segs = Math.max(0, Number(data.segundos) || (Number(data.minutos) || 0) * 60);
+      if (host.includes('netflix.com')) {
+        despertarPlayerNetflix(() => {
+          const bar = document.querySelector('[data-uia="timeline-bar"], [data-uia="timeline"]');
+          if (!bar || !v.duration) return;
+          const r = bar.getBoundingClientRect();
+          const frac = Math.max(0, Math.min(0.995, segs / v.duration));
+          const cx = r.left + r.width * frac;
+          const cy = r.top + r.height / 2;
+          for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+            bar.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+          }
+        });
+      } else {
+        const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : segs;
+        v.currentTime = Math.max(0, Math.min(dur, segs));
+      }
     } else if (accion === 'siguiente') {
       if (host.includes('youtube.com')) {
         clickConEspera(['.ytp-next-button'], 3);

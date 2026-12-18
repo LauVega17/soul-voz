@@ -157,8 +157,13 @@ class TestSoulVoz(unittest.TestCase):
         self.assertTrue(app._procesar("soul capitulo anterior", True))
         self.assertIn(("puente", {"accion": "anterior"}), app.eventos)
 
+        # Parcial en capítulo no dispara prematuramente (evita confusión 3 -> 13)
+        self.assertFalse(app._procesar("soul ve al capitulo trece", False))
         self.assertTrue(app._procesar("soul ve al capitulo 3", True))
         self.assertIn(("puente", {"accion": "ir_capitulo", "numero": 3}), app.eventos)
+
+        self.assertTrue(app._procesar("soul ve al minuto 15", True))
+        self.assertIn(("puente", {"accion": "ir_minuto", "minutos": 15, "segundos": 900}), app.eventos)
 
         self.assertTrue(app._procesar("soul tercer capitulo", True))
         self.assertIn(("puente", {"accion": "ir_capitulo", "numero": 3}), app.eventos)
