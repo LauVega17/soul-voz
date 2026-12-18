@@ -125,6 +125,23 @@ class TestSoulVoz(unittest.TestCase):
         self.assertTrue(app._procesar("soul despertar", True))
         self.assertFalse(app.dormido)
 
+    def test_capitulos_omitir_intro_y_america(self):
+        app = crear_app_prueba()
+        self.assertTrue(app._procesar("soul omitir intro", True))
+        self.assertIn(("puente", {"accion": "omitir_intro"}), app.eventos)
+
+        self.assertTrue(app._procesar("soul capitulo anterior", True))
+        self.assertIn(("puente", {"accion": "anterior"}), app.eventos)
+
+        self.assertTrue(app._procesar("soul ve al capitulo 3", True))
+        self.assertIn(("puente", {"accion": "ir_capitulo", "numero": 3}), app.eventos)
+
+        self.assertTrue(app._procesar("soul tercer capitulo", True))
+        self.assertIn(("puente", {"accion": "ir_capitulo", "numero": 3}), app.eventos)
+
+        self.assertTrue(app._procesar("soul america tv", True))
+        self.assertIn(("abrir", "América TV"), app.eventos)
+
 
 if __name__ == "__main__":
     unittest.main()

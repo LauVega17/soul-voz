@@ -1,0 +1,187 @@
+[
+  {
+    "nombre": "Todo lo de Gran Hermano",
+    "frases": [
+      "todo lo de gran hermano",
+      "todo gran hermano"
+    ],
+    "items": [
+      {
+        "url": "https://www.directvgo.com/",
+        "titulo": [
+          "directv",
+          "dgo"
+        ]
+      },
+      {
+        "url": "https://www.youtube.com/results?search_query=gran+hermano+hoy",
+        "titulo": [
+          "youtube"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Gran Hermano (DGO)",
+    "frases": [
+      "gran hermano"
+    ],
+    "items": [
+      {
+        "url": "https://www.directvgo.com/",
+        "titulo": [
+          "directv",
+          "dgo"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Netflix",
+    "frases": [
+      "netflix"
+    ],
+    "items": [
+      {
+        "url": "https://www.netflix.com/browse",
+        "titulo": [
+          "netflix"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "YouTube",
+    "frases": [
+      "youtube"
+    ],
+    "items": [
+      {
+        "url": "https://www.youtube.com/",
+        "titulo": [
+          "youtube"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Disney+",
+    "frases": [
+      "disney",
+      "disney plus"
+    ],
+    "items": [
+      {
+        "url": "https://www.disneyplus.com/",
+        "titulo": [
+          "disney"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Max",
+    "frases": [
+      "max",
+      "hbo"
+    ],
+    "items": [
+      {
+        "url": "https://play.max.com/",
+        "titulo": [
+          "max"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Prime Video",
+    "frases": [
+      "prime video",
+      "amazon prime"
+    ],
+    "items": [
+      {
+        "url": "https://www.primevideo.com/",
+        "titulo": [
+          "prime video"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Flow",
+    "frases": [
+      "flow"
+    ],
+    "items": [
+      {
+        "url": "https://portal.app.flow.com.ar/",
+        "titulo": [
+          "flow"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "América TV",
+    "frases": [
+      "america tv",
+      "america"
+    ],
+    "items": [
+      {
+        "url": "https://www.americatv.com.ar/vivo",
+        "titulo": [
+          "america"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Twitch",
+    "frases": [
+      "twitch"
+    ],
+    "items": [
+      {
+        "url": "https://www.twitch.tv/",
+        "titulo": [
+          "twitch"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "WhatsApp",
+    "frases": [
+      "whatsapp",
+      "llama",
+      "llamar"
+    ],
+    "items": [
+      {
+        "url": "https://web.whatsapp.com/",
+        "titulo": [
+          "whatsapp"
+        ]
+      }
+    ]
+  },
+  {
+    "nombre": "Google",
+    "frases": [
+      "inicio",
+      "volver",
+      "google"
+    ],
+    "items": [
+      {
+        "url": "https://www.google.com/",
+        "titulo": [
+          "google"
+        ]
+      }
+    ]
+  }
+]

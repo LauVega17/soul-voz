@@ -109,6 +109,14 @@ MUTE_RE = re.compile(r"\b(?:mute|silencia(?:r)?|quita(?:r)?\s+(?:el\s+)?sonido|s
 ADELANTA_RE = re.compile(r"\badelant(?:a(?:r)?|e)\b")
 RETROCEDE_RE = re.compile(r"\bretroced(?:e(?:r)?|a)\b|\batras\s+video\b")
 SIGUIENTE_RE = re.compile(r"\bsiguiente\s+(?:video|episodio|capitulo)\b|\bproximo\s+(?:video|episodio|capitulo)\b")
+ANTERIOR_RE = re.compile(r"\b(?:anterior\s+(?:video|episodio|capitulo)|(?:video|episodio|capitulo)\s+anterior)\b")
+IR_CAPITULO_RE = re.compile(
+    r"\b(?:(primer|primero|segundo|tercer|tercero|cuarto|quinto|sexto|septimo|octavo|noveno|decimo)\s+)?"
+    r"(?:capitulo|episodio)(?:\s+([a-z0-9 ]+))?\b"
+)
+OMITIR_INTRO_RE = re.compile(
+    r"\b(?:omit[ei](?:r)?|salt(?:a(?:r)?|e)|skip)\s+(?:la\s+|el\s+)?(?:intro(?:duccion)?|resumen)\b"
+)
 ATRAS_RE = re.compile(r"\b(?:volv(?:e|er)\s+)?atras\b")
 SCROLL_BAJA_RE = re.compile(r"\b(?:baja(?:r)?|abajo)\b")
 SCROLL_SUBE_RE = re.compile(r"\b(?:sub[ieí](?:r)?|arriba)\b")
@@ -124,8 +132,9 @@ ORDINALES_PESTANA = {
     "primera": 1, "primero": 1, "primer": 1,
     "segunda": 2, "segundo": 2,
     "tercera": 3, "tercero": 3, "tercer": 3,
-    "cuarta": 4, "quinta": 5, "sexta": 6, "septima": 7, "octava": 8,
-    "novena": 9, "ultima": 9,
+    "cuarta": 4, "cuarto": 4, "quinta": 5, "quinto": 5, "sexta": 6, "sexto": 6,
+    "septima": 7, "septimo": 7, "octava": 8, "octavo": 8, "novena": 9, "noveno": 9,
+    "decimo": 10, "ultima": 9,
 }
 
 NUM_UNIDADES = {
@@ -145,24 +154,26 @@ NUM_DECENAS = {
 GRAMATICA_BASE = [
     "sol", "soul", "todo", "lo", "de", "gran", "hermano",
     "pon", "pone", "abrir", "abre", "netflix",
-    "youtube", "inicio", "volver", "google", "disney", "plus", "max", "hbo", "prime", "flow", "twitch", "whatsapp",
+    "youtube", "inicio", "volver", "google", "disney", "plus", "max", "hbo", "prime", "flow", "america", "tv", "twitch", "whatsapp",
     "dormir", "silencio", "despertar", "escribi", "escribe", "escribir", "dicta", "dictar",
     "busca", "buscar", "busco", "en", "selecciona", "elige", "cambia", "ir", "ve", "a",
     "cierra", "cerrar", "esta", "entra", "entrar",
     "primer", "primera", "primero", "segunda", "segundo", "tercer", "tercera", "tercero",
-    "cuarta", "quinta", "sexta", "octava", "novena", "ultima",
+    "cuarta", "cuarto", "quinta", "quinto", "sexta", "sexto", "octava", "octavo", "novena", "noveno", "decimo", "ultima",
     "pestana", "perfil", "video", "videos", "pelicula", "serie", "enlace", "link", "resultado",
     "ultimo", "que", "vi", "seguir", "viendo",
     "sube", "subi", "baja", "volumen", "mi", "computadora", "pc", "del", "el", "la",
     "mas", "menos", "un", "una", "al", "por", "ciento", "porciento", "y",
     "pausa", "pausar", "play", "reanuda", "reanudar", "pantalla", "completa",
     "mute", "silenciar", "sonido", "adelanta", "adelantar", "retrocede", "retroceder",
-    "siguiente", "proximo", "episodio", "capitulo", "atras", "arriba", "abajo",
+    "siguiente", "proximo", "anterior", "episodio", "capitulo", "atras", "arriba", "abajo",
+    "omitir", "omite", "saltar", "salta", "intro", "introduccion", "resumen",
     "desliza", "deslizar", "para", "detente", "detener",
     "lupa", "narrador", "lee", "esto", "llama", "llamar",
     "apaga", "apagar", "compu", "cancela", "cancelar", "apagado", "minutos", "hora",
     "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
-    "diez", "once", "doce", "quince", "veinte", "veinticinco",
+    "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve",
+    "veinte", "veinticinco",
     "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa", "cien",
     "[unk]",
 ]
@@ -377,7 +388,7 @@ class SoulVozApp:
             (
                 "📺 Sitios y Búsqueda",
                 '• "Soul, todo lo de gran hermano"  /  "gran hermano"\n'
-                '• "Soul, netflix" / "youtube" / "disney" / "max" / "prime" / "flow"\n'
+                '• "Soul, netflix" / "youtube" / "disney" / "max" / "prime" / "flow" / "america tv"\n'
                 '• "Soul, busca en youtube / google / netflix / disney <texto>"\n'
                 '• "Soul, pon lo último que vi en netflix"  /  "primer perfil"\n'
                 '• "Soul, selecciona el primer video / serie / enlace"',
@@ -385,7 +396,8 @@ class SoulVozApp:
             (
                 "🎬 Video y Pestañas",
                 '• "Soul, pausa" / "play" / "pantalla completa" / "mute"\n'
-                '• "Soul, adelantá" / "retrocedé" / "siguiente episodio"\n'
+                '• "Soul, adelantá" / "retrocedé" / "siguiente / anterior capítulo"\n'
+                '• "Soul, omitir intro"  /  "ve al capítulo <número>"\n'
                 '• "sube / baja el volumen (un 20%)" (sin decir Soul)\n'
                 '• "scrolea para abajo / arriba"  →  "para" / "detente"\n'
                 '• "Soul, selecciona la primera pestaña" / "cierra la pestaña"',
@@ -974,6 +986,28 @@ class SoulVozApp:
             self._set_estado("⏭ Siguiente episodio / video", "", "#4ADE80")
             self._ui(lambda: self._enviar_puente_con_fallback({"accion": "siguiente"}))
             return True
+
+        if OMITIR_INTRO_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏩ Omitiendo intro", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "omitir_intro"}))
+            return True
+
+        if ANTERIOR_RE.search(orden):
+            self.armado_hasta = 0.0
+            self._set_estado("⏮ Capítulo / video anterior", "", "#4ADE80")
+            self._ui(lambda: self._enviar_puente_con_fallback({"accion": "anterior"}))
+            return True
+
+        cap_m = IR_CAPITULO_RE.search(orden)
+        if cap_m:
+            ord_cap, num_txt = cap_m.group(1), cap_m.group(2)
+            num_cap = ORDINALES_PESTANA.get(ord_cap) if ord_cap else texto_a_numero(num_txt or "")
+            if num_cap is not None:
+                self.armado_hasta = 0.0
+                self._set_estado(f"🎬 Yendo al capítulo {num_cap}", "", "#4ADE80")
+                self._ui(lambda n=num_cap: self._enviar_puente_con_fallback({"accion": "ir_capitulo", "numero": n}))
+                return True
 
         if ATRAS_RE.search(orden):
             self.armado_hasta = 0.0

@@ -13,6 +13,7 @@
 // @match        https://play.max.com/*
 // @match        https://www.primevideo.com/*
 // @match        https://portal.app.flow.com.ar/*
+// @match        https://www.americatv.com.ar/*
 // @match        https://www.twitch.tv/*
 // @grant        GM_xmlhttpRequest
 // @connect      127.0.0.1
@@ -45,6 +46,46 @@
       clearInterval(scrollTimer);
       scrollTimer = null;
     }
+  };
+
+  const despertarPlayerNetflix = cb => {
+    const player = document.querySelector('[data-uia="player"], .watch-video, video');
+    if (player) {
+      player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
+    }
+    setTimeout(cb, 180);
+  };
+
+  const abrirEpisodioNetflix = (numero, delta = 0) => {
+    despertarPlayerNetflix(() => {
+      clickConEspera([
+        '[data-uia="control-episodes"]',
+        'button[aria-label*="Episodios"]',
+        'button[aria-label*="Episodes"]',
+      ], 6);
+      setTimeout(() => {
+        const items = [...document.querySelectorAll(
+          '[data-uia^="episode-item"], [data-uia="episode-list"] li, .episode-list li, [data-uia*="episode-selector"] li'
+        )].filter(el => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        if (!items.length) return;
+        let targetIdx = numero != null ? numero - 1 : -1;
+        if (targetIdx < 0 && delta !== 0) {
+          const curIdx = items.findIndex(el =>
+            el.matches('.current, [aria-current="true"]') ||
+            el.querySelector('.current, [aria-current="true"], [data-uia*="playing"]') ||
+            /current|selected|active/i.test(el.className || '')
+          );
+          if (curIdx >= 0) targetIdx = curIdx + delta;
+        }
+        const target = items[targetIdx];
+        if (!target) return;
+        const btn = target.querySelector('a, button, [role="button"]') || target;
+        btn.click();
+      }, 450);
+    });
   };
 
   const activarTarjetaNetflix = el => {
@@ -200,11 +241,7 @@
         clickConEspera(['.ytp-next-button'], 3);
       } else if (host.includes('netflix.com')) {
         // Cuando está reproduciendo sin mover el mouse (.inactive), Netflix oculta los controles
-        const player = document.querySelector('[data-uia="player"], .watch-video, video');
-        if (player) {
-          player.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300, clientY: 300 }));
-        }
-        setTimeout(() => {
+        despertarPlayerNetflix(() => {
           clickConEspera([
             '[data-uia="next-episode-seamless-button"]',
             '[data-uia="control-next"]',
@@ -212,9 +249,55 @@
             'button[aria-label*="Siguiente episodio"]',
             'button[aria-label*="Siguiente"]',
           ], 8);
-        }, 180);
+        });
       } else if (host.includes('disneyplus.com') || host.includes('max.com') || host.includes('primevideo.com')) {
         clickConEspera(['button[aria-label*="Siguiente"]', 'button[aria-label*="Next"]', '[data-testid*="next"]'], 5);
+      }
+    } else if (accion === 'anterior') {
+      if (host.includes('youtube.com')) {
+        const prev = document.querySelector('.ytp-prev-button');
+        if (prev && prev.getAttribute('aria-disabled') !== 'true') prev.click();
+        else history.back();
+      } else if (host.includes('netflix.com')) {
+        despertarPlayerNetflix(() => {
+          const prev = document.querySelector('[data-uia="control-previous"], button[aria-label*="Anterior"]');
+          if (prev) prev.click();
+          else abrirEpisodioNetflix(null, -1);
+        });
+      } else if (host.includes('disneyplus.com') || host.includes('max.com') || host.includes('primevideo.com')) {
+        clickConEspera(['button[aria-label*="Anterior"]', 'button[aria-label*="Previous"]', '[data-testid*="prev"]'], 5);
+      }
+    } else if (accion === 'ir_capitulo') {
+      const num = parseInt(data.numero, 10);
+      if (host.includes('netflix.com') && num > 0) {
+        abrirEpisodioNetflix(num, 0);
+      }
+    } else if (accion === 'omitir_intro') {
+      if (host.includes('netflix.com')) {
+        despertarPlayerNetflix(() => {
+          const sel = [
+            '[data-uia="player-skip-intro"]',
+            '[data-uia="player-skip-recap"]',
+            'button[aria-label*="Omitir"]',
+            'button[aria-label*="Skip"]',
+          ];
+          const btnTexto = [...document.querySelectorAll('button')].find(b => {
+            const t = (b.innerText || '').toLowerCase();
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && (t.includes('omitir intro') || t.includes('omitir resumen') || t.includes('skip intro'));
+          });
+          if (btnTexto) btnTexto.click();
+          else clickConEspera(sel, 6);
+        });
+      } else if (host.includes('youtube.com')) {
+        clickConEspera(['.ytp-skip-ad-button', '.ytp-ad-skip-button-modern'], 3);
+      } else if (host.includes('disneyplus.com') || host.includes('max.com') || host.includes('primevideo.com')) {
+        clickConEspera([
+          'button[aria-label*="Omitir"]',
+          'button[aria-label*="Skip"]',
+          '.atvwebplayersdk-skipelement-button',
+          '[data-testid*="skip"]',
+        ], 5);
       }
     } else if (accion === 'scroll') {
       window.scrollBy({ top: data.delta || 500, behavior: 'smooth' });

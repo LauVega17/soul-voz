@@ -51,6 +51,11 @@ COMANDOS_DEFAULT = [
         "items": [{"url": "https://portal.app.flow.com.ar/", "titulo": ["flow"]}],
     },
     {
+        "nombre": "América TV",
+        "frases": ["america tv", "america"],
+        "items": [{"url": "https://www.americatv.com.ar/vivo", "titulo": ["america"]}],
+    },
+    {
         "nombre": "Twitch",
         "frases": ["twitch"],
         "items": [{"url": "https://www.twitch.tv/", "titulo": ["twitch"]}],
