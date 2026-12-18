@@ -86,13 +86,46 @@
     } else if (accion === 'primer_enlace' && host.includes('google.')) {
       clickConEspera(['#search a:has(h3)', '#rso a:has(h3)'], 5);
     } else if (accion === 'netflix_ultimo' && host.includes('netflix.com')) {
-      clickConEspera([
-        '[data-list-context="continueWatching"] .title-card a',
-        '[data-list-context="continueWatching"] a.slider-refocus',
-        '[data-uia="continue-watching"] a',
-        '[data-uia*="continue"] a',
-        '[data-uia*="continue"] button',
-      ], 20);
+      const buscarSeguirViendo = (intentos = 15) => {
+        const selectores = [
+          '[data-list-context="continueWatching"] .title-card a',
+          '[data-list-context="continueWatching"] a.slider-refocus',
+          '[data-uia="continue-watching"] a',
+          '[data-uia*="continue"] a',
+          '[data-uia*="continue"] button',
+        ];
+        for (const sel of selectores) {
+          const el = document.querySelector(sel);
+          if (el) {
+            console.log('[SoulPuente] Click seguir viendo:', el);
+            el.click();
+            return;
+          }
+        }
+        // Búsqueda por texto de fila ("Seguir viendo" / "Continuar viendo")
+        const headers = Array.from(document.querySelectorAll('h2, .rowHeader, .row-header-title, [data-uia*="row"]'));
+        for (const h of headers) {
+          const txt = (h.innerText || '').toLowerCase();
+          if (txt.includes('seguir viendo') || txt.includes('continuar viendo') || txt.includes('continue watching')) {
+            const fila = h.closest('.lolomoRow, section, [data-list-context]') || h.parentElement?.parentElement;
+            const target = fila?.querySelector('a[href*="/watch/"], a[href*="/title/"], .title-card a, button');
+            if (target) {
+              console.log('[SoulPuente] Click seguir viendo (fila):', target);
+              target.click();
+              return;
+            }
+          }
+        }
+        const watchLink = document.querySelector('a[href*="/watch/"]');
+        if (watchLink) {
+          console.log('[SoulPuente] Click primer /watch/:', watchLink);
+          watchLink.click();
+          return;
+        }
+        if (intentos > 0) setTimeout(() => buscarSeguirViendo(intentos - 1), 400);
+        else console.warn('[SoulPuente] No encontré "Seguir viendo" en Netflix');
+      };
+      buscarSeguirViendo();
     } else if (accion === 'perfil_netflix' && host.includes('netflix.com')) {
       const idx = Math.max(0, (data.indice || 1) - 1);
       const intentarPerfil = (intentos = 8) => {
